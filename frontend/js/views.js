@@ -2281,6 +2281,9 @@ x-tuah-token: &lt;token&gt;
     "balai-bicara": balaiBicara,
     siaga: siaga,
     istiadat: istiadat,
+    "waktu-solat": waktuSolat,
+    kiblat: kiblat,
+    "doa-doa": doaDoa,
     pustaka: {
       tajuk: "Pustaka", inggeris: "Academic Assistant",
       async render() {

@@ -1,14 +1,19 @@
 /* ============================================================
    TUAH AI — service worker.
 
-   Strategi: rangkaian dahulu, cache sebagai sandaran. Pelayan TUAH menghantar
-   Cache-Control: no-cache untuk CSS/JS supaya perubahan kelihatan serta-merta;
-   cache-dahulu di sini akan membatalkan niat itu dan menyebabkan Tuan melihat
-   antara muka lama. Cache hanya digunakan apabila pelayan tidak dapat dihubungi.
+   Strategi: rangkaian dahulu, cache hanya sebagai sandaran luar talian.
+   Pelayan TUAH menghantar Cache-Control: no-cache untuk CSS/JS supaya
+   perubahan kelihatan serta-merta; cache-dahulu akan membatalkan niat itu.
+
+   PENTING (Fasa 3C): pelayan ini ialah SPA — laluan yang tidak wujud
+   memulangkan index.html. Tanpa pemeriksaan jenis kandungan, service worker
+   akan menyimpan HTML itu sebagai "js/config.js" atau "css/sambungan.css",
+   kemudian menyajikannya sebagai aset rosak. Setiap respons mesti sepadan
+   dengan jenis permintaan sebelum disimpan.
    ============================================================ */
 "use strict";
 
-const VERSI = "tuah-v2";
+const VERSI = "tuah-v3";
 const RANGKA = [
   "/",
   "/index.html",
@@ -21,18 +26,43 @@ const RANGKA = [
   "/js/views.js",
   "/js/app.js",
   "/assets/favicon.svg",
+  "/assets/ikon-180.png",
   "/assets/ikon-192.png",
   "/assets/ikon-512.png",
 ];
+
+/* Adakah respons ini selamat disimpan untuk jenis permintaan ini?
+   HTML tidak sekali-kali disimpan untuk skrip/gaya/imej. */
+function sepadan(req, resp) {
+  const jenis = (resp.headers.get("content-type") || "").toLowerCase();
+  if (req.mode === "navigate" || req.destination === "document") {
+    return jenis.indexOf("text/html") !== -1;
+  }
+  if (req.destination === "script") return jenis.indexOf("javascript") !== -1;
+  if (req.destination === "style") return jenis.indexOf("text/css") !== -1;
+  if (req.destination === "image") return jenis.indexOf("image/") === 0;
+  if (req.destination === "manifest") return jenis.indexOf("json") !== -1;
+  // Permintaan lain: HTML tidak pernah dikongsi sebagai aset.
+  return jenis.indexOf("text/html") === -1;
+}
 
 self.addEventListener("install", (ev) => {
   ev.waitUntil(
     caches
       .open(VERSI)
-      .then((cache) => cache.addAll(RANGKA))
-      .catch(() => {
-        /* satu aset hilang tidak boleh menggagalkan pemasangan */
-      })
+      .then((cache) =>
+        // Tambah satu demi satu: satu aset hilang tidak menggagalkan pemasangan.
+        Promise.all(
+          RANGKA.map((laluan) =>
+            fetch(laluan, { cache: "no-cache" })
+              .then((resp) => {
+                if (resp && resp.ok) return cache.put(laluan, resp);
+                return null;
+              })
+              .catch(() => null)
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -60,7 +90,7 @@ self.addEventListener("fetch", (ev) => {
     (async () => {
       try {
         const resp = await fetch(req);
-        if (resp && resp.ok) {
+        if (resp && resp.ok && resp.type === "basic" && sepadan(req, resp)) {
           const cache = await caches.open(VERSI);
           cache.put(req, resp.clone());
         }

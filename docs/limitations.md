@@ -39,12 +39,19 @@ melaporkan modul berkenaan sebagai belum disambung.
 
 ## 2. Had keselamatan (baca sebelum mendedahkan kepada rangkaian)
 
-1. **Tiada pengesahan pengguna.** Tiada log masuk, tiada sesi, tiada token. Sesiapa yang boleh
-   mencapai port 8765 boleh membaca dan mengubah data. Jalankan dengan `--host 127.0.0.1` sahaja.
-   Jangan dedahkan melalui `0.0.0.0`, terowong atau proksi songsang tanpa menambah pengesahan
-   (contoh: OAuth, token bearer, atau pengesahan HTTP di peringkat proksi).
-2. **Tiada CSRF protection.** Aplikasi menganggap asal yang sama. Selepas pengesahan ditambah,
-   ia perlu juga.
+1. **Token sambungan (bukan pengguna berbilang).** API `/api/*` memerlukan
+   `Authorization: Bearer <token>`. Token datang daripada `TUAH_AUTH_TOKEN`, atau dijana sekali
+   dalam `data/sesi.token` (dikunci kepada pengguna OS semasa, diabaikan git). Ini menghalang
+   capaian tanpa kebenaran, tetapi ia **satu rahsia kongsi**, bukan akaun pengguna: tiada peranan,
+   tiada penyahaktifan individu, dan sesiapa yang memegang token mempunyai akses penuh.
+   Kekalkan `--host 127.0.0.1`; jangan dedahkan melalui `0.0.0.0`, terowong atau proksi songsang
+   tanpa TLS + pengesahan tambahan.
+1a. **WebSocket menggunakan tiket sekali guna.** `GET /api/ws-tiket` menukar token kepada tiket
+   (<= 60 saat, sekali guna) yang dihantar sebagai `?tiket=`. Uvicorn merekod tiket itu dalam log
+   akses; ia tidak berguna selepas satu cubaan. Token jangka panjang tidak pernah masuk URL.
+2. **Tiada CSRF protection (header bearer mengurangkan risiko).** Kerana kelayakan dihantar
+   sebagai header `Authorization` dan bukan kuki, pelayar tidak menambahnya secara automatik pada
+   permintaan rentas asal. Jika sesi kuki ditambah kemudian, CSRF mesti ditangani.
 3. **Tiada had kadar.** Permintaan berturut-turut akan dihadkan oleh model/pelayar, bukan oleh TUAH.
 4. **Perkenan ialah kawalan aplikasi, bukan kriptografi.** Ia menghalang kemalangan dan
    menggalakkan semakan, bukan penyerang yang mempunyai akses ke pangkalan data.

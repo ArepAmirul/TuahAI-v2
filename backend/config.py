@@ -32,6 +32,18 @@ _muat_env(ROOT / ".env")
 DATA_DIR = Path(os.environ.get("TUAH_DATA_DIR", ROOT / "data"))
 DB_PATH = Path(os.environ.get("TUAH_DB", DATA_DIR / "tuah.db"))
 
+# CORS lalai KOSONG: TIADA asal rentas disenangi. TUAH menyajikan kotak hadapan
+# dari asal yang sama, jadi CORS tidak perlu. Ganti hanya jika Tuan benar-benar
+# menyajikan klien dari asal lain (TUAH_CORS_ORIGINS=...). CORS bukan kawalan
+# rangkaian — pelayan mesti kekal pada loopback (127.0.0.1) atau di belakang
+# proksi yang disahkan.
+CORS_ORIGINS: list[str] = [
+    asal.strip()
+    for asal in os.environ.get("TUAH_CORS_ORIGINS", "").split(",")
+    if asal.strip()
+]
+
+
 ZON_WAKTU = "Asia/Kuala_Lumpur"
 LOKASI = {"nama": "Kuala Lumpur", "lat": 3.1390, "lon": 101.6869}
 

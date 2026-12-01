@@ -1,0 +1,35 @@
+{
+  "name": "TUAH AI — Pendamping Digital Berjiwa Melayu",
+  "short_name": "TUAH",
+  "description": "TUAH Intelligence System — balai utama, warkah, amanah, khazanah dan benteng dalam satu pendamping digital berjiwa Melayu.",
+  "lang": "ms",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "background_color": "#080B09",
+  "theme_color": "#080B09",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "assets/ikon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/ikon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/ikon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

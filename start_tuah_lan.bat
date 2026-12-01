@@ -61,7 +61,9 @@ if not defined TOKEN (
 echo   Token: %TOKEN%
 
 echo [3/4] Membuka pelayar pada mesin ini (4 saat)...
-start "" powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 4; Start-Process '%URL%/?token=%TOKEN%'"
+rem Token dihantar melalui FRAGMEN (#token=), bukan ?token=: pelayar tidak
+rem menghantar fragmen kepada pelayan, jadi token tidak masuk log akses.
+start "" powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 4; Start-Process '%URL%/#token=%TOKEN%'"
 
 echo [4/4] Memulakan pelayan pada 0.0.0.0:%PORT% ...
 echo.

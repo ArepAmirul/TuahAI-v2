@@ -11,6 +11,7 @@ data/*.db-shm
 data/utusan.log
 data/utusan_offset.json
 data/utusan.lock
+data/sesi.token
 *.log
 .DS_Store
 .env.*

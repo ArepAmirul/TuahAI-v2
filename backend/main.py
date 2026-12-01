@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import platform
 import time
 from contextlib import asynccontextmanager
@@ -17,9 +18,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as RalatHTTP
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from . import auth, briefing, chat, gerak, personality, policy, store
+from . import auth, briefing, chat, gerak, ibadah, personality, policy, store
 from .config import (
     FRONTEND_DIR,
     IDENTITI_BUDAYA,
@@ -40,19 +42,31 @@ MULA = time.time()
 
 @asynccontextmanager
 async def _hayat(_app: FastAPI):
-    """Umumkan token sambungan sekali semasa pelayan bermula.
+    """Sahkan token sambungan semasa mula; JANGAN cetak rahsia secara lalai.
 
-    Token dicetak ke konsol dan bukan ke log fail: ia satu-satunya rahsia yang
-    diperlukan untuk mendaftar klien baharu (telefon, PWA, Capacitor).
+    Token dimuatkan di sini supaya token lemah menghentikan pelayan serta-merta
+    (fail-closed), bukan menjadi 401 pada permintaan pertama. Nilainya tidak
+    pernah dicetak/dilog melainkan Tuan menetapkan TUAH_CETAK_TOKEN=1 secara
+    sedar; laluan fail token (bukan token) dipaparkan supaya Tuan tahu di mana
+    ia disimpan.
     """
+    auth.token_semasa()
     garis = "=" * 64
     print(garis)
-    print("  TUAH AI — token sambungan (kongsi dengan klien anda)")
-    print(f"  {auth.token_semasa()}")
-    print(f"  Sumber: {auth.sumber()}")
-    print("  Petua: buka sekali dengan ?token=<token> untuk daftar automatik.")
+    print("  TUAH AI — sambungan disahkan")
+    if os.environ.get("TUAH_CETAK_TOKEN") == "1":
+        print(f"  Token: {auth.token_semasa()}")
+    else:
+        print(f"  Token: tidak dicetak (sumber: {auth.sumber()}).")
+        print("  Papar sekali: TUAH_CETAK_TOKEN=1 python -m uvicorn backend.main:app")
+    if auth.sumber() == "fail":
+        print(f"  Fail token: {auth.laluan_token()}")
+    ralat_kunci = auth.sumber_ralat_kunci()
+    if ralat_kunci:
+        print(f"  AMARAN: {ralat_kunci}")
     print(garis)
     yield
+
 
 
 app = FastAPI(title=NAMA_SISTEM, version=VERSI, docs_url="/api/dokumen", lifespan=_hayat)
@@ -67,6 +81,11 @@ class TokenTengah(BaseHTTPMiddleware):
     masalahnya token, bukan rangkaian.
     """
 
+    # Verdict: /api/dokumen SELAMAT dikecualikan. Ia hanya cangkerang HTML
+    # Swagger UI tanpa data aplikasi; skema OpenAPI (/openapi.json) memang
+    # boleh dibaca tanpa token kerana pelayan ini loopback sahaja. Mengecualikan
+    # halaman itu tidak menambah pendedahan baharu, tetapi membolehkan Tuan
+    # menyemak API tanpa menampal token ke dalam pelayar.
     LALUAN_AWAM = ("/api/dokumen",)
 
     async def dispatch(self, request: Request, call_next):
@@ -477,13 +496,102 @@ async def favicon() -> FileResponse:
     return FileResponse(FRONTEND_DIR / "assets" / "favicon.svg", media_type="image/svg+xml")
 
 
+@app.get("/api/ws-tiket")
+async def ws_tiket() -> dict:
+    """Tukar token sambungan (header) kepada tiket WebSocket sekali guna.
+
+    Tiket hanya hidup <= 60 saat dan hanya boleh ditebus sekali, jadi ia tidak
+    boleh menggantikan token jangka panjang walaupun ia muncul dalam URL/log.
+    """
+    return auth.cipta_tiket()
+
+
+# ----------------------------------------------------------------- Ibadah
+# Integrasi luar (solat.my, AlAdhan, OpenDua) semuanya dalam backend/ibadah.py.
+# Laluan di sini hanya memetakan ralat penyedia kepada JSON yang konsisten.
+async def _ibadah(panggilan, *args, **kwargs) -> dict:
+    try:
+        return await panggilan(*args, **kwargs)
+    except ibadah.RalatIbadah as exc:
+        raise HTTPException(status_code=exc.kod, detail=exc.ke_dict()) from exc
+
+
+@app.get("/api/ibadah/lokasi")
+async def ibadah_lokasi() -> dict:
+    """Senarai zon waktu solat Malaysia (dikumpul mengikut negeri)."""
+    return await _ibadah(ibadah.lokasi)
+
+
+@app.get("/api/ibadah/waktu-solat")
+async def ibadah_waktu_solat(
+    latitude: float | None = None,
+    longitude: float | None = None,
+    zon: str | None = None,
+    segarkan: bool = False,
+) -> dict:
+    """Waktu solat hari ini daripada JAKIM melalui solat.my.
+
+    Sama ada `latitude`+`longitude` (zon dikesan automatik) atau `zon` manual.
+    """
+    if segarkan:
+        ibadah.kosongkan_cache()
+    return await _ibadah(ibadah.waktu_solat, latitude, longitude, zon)
+
+
+@app.get("/api/ibadah/waktu-solat/bulanan")
+async def ibadah_waktu_bulanan(zon: str, bulan: int | None = None, segarkan: bool = False) -> dict:
+    """Jadual sebulan bagi satu zon (tahun semasa sahaja, had solat.my)."""
+    if segarkan:
+        ibadah.kosongkan_cache()
+    return await _ibadah(ibadah.jadual_bulanan, zon, bulan)
+
+
+@app.get("/api/ibadah/kiblat")
+async def ibadah_kiblat(latitude: float | None = None, longitude: float | None = None) -> dict:
+    """Bearing kiblat (darjah dari Utara benar) daripada AlAdhan."""
+    return await _ibadah(ibadah.kiblat, latitude, longitude)
+
+
+@app.get("/api/ibadah/doa/koleksi")
+async def ibadah_doa_koleksi() -> dict:
+    return await _ibadah(ibadah.doa_koleksi)
+
+
+@app.get("/api/ibadah/doa/kategori/{koleksi}")
+async def ibadah_doa_kategori(koleksi: str) -> dict:
+    return await _ibadah(ibadah.doa_kategori, koleksi)
+
+
+@app.get("/api/ibadah/doa/kategori/{koleksi}/{kategori}")
+async def ibadah_doa_entri_kategori(koleksi: str, kategori: str, mula: int = 0, had: int = 12) -> dict:
+    return await _ibadah(ibadah.doa_entri_kategori, koleksi, kategori, mula, had)
+
+
+@app.get("/api/ibadah/doa/entri/{entri}")
+async def ibadah_doa_entri(entri: str) -> dict:
+    return await _ibadah(ibadah.doa_entri, entri)
+
+
+@app.get("/api/ibadah/doa/carian")
+async def ibadah_doa_carian(q: str, had: int = 10) -> dict:
+    return await _ibadah(ibadah.doa_carian, q, had)
+
+
+@app.get("/api/ibadah/doa/tag")
+async def ibadah_doa_tag() -> dict:
+    return await _ibadah(ibadah.doa_tag)
+
+
 # ------------------------------------------------------------- WebSocket
 @app.websocket("/ws/keadaan")
 async def ws_keadaan(ws: WebSocket) -> None:
-    # WebSocket tidak membawa header tersuai dengan mudah dari pelayar, jadi
-    # token dihantar sebagai parameter pertanyaan: /ws/keadaan?token=...
-    if not auth.sama(ws.query_params.get("token")):
-        await ws.close(code=4401)
+    # Token jangka panjang TIDAK dibenarkan dalam URL: URL tersimpan dalam log
+    # akses, sejarah pelayar dan proksi. Klien menukar token (header Authorization
+    # pada /api/ws-tiket) kepada tiket sekali guna, kemudian membuka
+    # /ws/keadaan?tiket=<tiket>. Tiket luput <= 60 saat dan hangus selepas satu
+    # cubaan, jadi kebocoran URL hanya memberi satu sambungan yang sudah mati.
+    if not auth.guna_tiket(ws.query_params.get("tiket")):
+        await ws.close(code=4401, reason="tiket tidak sah atau sudah luput")
         return
     await ws.accept()
     q = mesin.langgan()
@@ -528,11 +636,22 @@ async def aset_tanpa_cache(request: Request, call_next):
     return resp
 
 
-@app.exception_handler(404)
-async def halaman_404(request: Request, exc: Exception) -> JSONResponse | FileResponse:
-    if request.url.path.startswith("/api"):
-        return JSONResponse({"detail": "Laluan API tidak dijumpai."}, status_code=404)
-    return FileResponse(FRONTEND_DIR / "index.html")
+@app.exception_handler(RalatHTTP)
+async def ralat_http(request: Request, exc: RalatHTTP) -> JSONResponse | FileResponse:
+    """404 API kekal JSON; 404 bukan-API memulangkan kotak hadapan (SPA).
+
+    Penting: pengendali ini mesti menerima ``HTTPException``, bukan kod 404
+    semata-mata. Pengendali berkunci-kod menelan 404 yang sengaja dilempar oleh
+    API (contoh: zon waktu solat tidak sah) lalu menukarnya menjadi "laluan
+    tidak dijumpai" — mesej penyedia yang berguna hilang.
+    """
+    if exc.status_code == 404 and not request.url.path.startswith("/api"):
+        return FileResponse(FRONTEND_DIR / "index.html")
+    return JSONResponse(
+        {"detail": exc.detail},
+        status_code=exc.status_code,
+        headers=getattr(exc, "headers", None),
+    )
 
 
 # ------------------------------------------------------------ kotak hadapan
