@@ -4,16 +4,16 @@ chcp 65001 >nul
 title TUAH AI - Mod Rangkaian (Tailscale)
 cd /d "%~dp0"
 
+rem Python projek: worktree git tidak menyalin .venv, jadi cuba juga repo utama.
 set "PY=%~dp0.venv\Scripts\python.exe"
+if not exist "%PY%" if exist "%~dp0..\tuah-ai\.venv\Scripts\python.exe" set "PY=%~dp0..\tuah-ai\.venv\Scripts\python.exe"
 set "PORT=8765"
-set "URL=http://127.0.0.1:%PORT%"
-set "ERR=%TEMP%\tuah_ralat.txt"
 
 echo.
 echo  ============================================================
 echo   TUAH AI  -  Mod Rangkaian
-echo   Pelayan didengar pada 0.0.0.0 supaya telefon boleh menyambung
-echo   melalui Tailscale atau rangkaian setempat yang sama.
+echo   Pelayan didengar pada antara muka Tailscale (disulitkan
+echo   WireGuard) atau 127.0.0.1. 0.0.0.0 TIDAK digunakan secara lalai.
 echo  ============================================================
 echo.
 
@@ -26,63 +26,53 @@ if not exist "%PY%" (
   exit /b 1
 )
 
-echo [1/4] Mengesan alamat...
+echo [1/3] Mengesan antara muka rangkaian...
 set "TSIP="
 for /f "usebackq delims=" %%I in (`tailscale ip -4 2^>nul`) do if not defined TSIP set "TSIP=%%I"
+set "HOST=127.0.0.1"
 if defined TSIP (
+  set "HOST=%TSIP%"
   echo   Tailscale: %TSIP%
+  echo   Pelayan akan didengar pada alamat Tailscale itu SAHAJA.
 ) else (
-  echo   Tailscale tidak dikesan - telefon hanya boleh menyambung melalui WiFi yang sama.
+  echo   Tailscale TIDAK dikesan.
+  echo   Pelayan akan didengar pada 127.0.0.1 SAHAJA.
+  echo.
+  echo   LAN/WiFi TIDAK dibenarkan tanpa TLS. Jangan guna --host 0.0.0.0,
+  echo   terowong atau proksi songsang tanpa TLS + pengesahan tambahan.
+  echo   Untuk telefon: pasang Tailscale pada kedua-dua peranti, kemudian
+  echo   jalankan semula skrip ini.
 )
+set "URL=http://%HOST%:%PORT%"
 
-set "LANIP="
-rem ipconfig boleh memulangkan adaptor maya (VirtualBox/Hyper-V) yang telefon tidak
-rem boleh capai. Python memberi antara muka yang membawa trafik keluar sebenar.
-set "IF=%TEMP%\tuah_ip_%RANDOM%.txt"
-"%PY%" -c "import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.connect(('8.8.8.8',80));print(s.getsockname()[0]);s.close()" > "%IF%" 2>nul
-if exist "%IF%" set /p LANIP=<"%IF%"
-del "%IF%" >nul 2>&1
-if defined LANIP echo   Rangkaian setempat: %LANIP%
-
-echo [2/4] Membaca token sambungan...
-rem JANGAN guna `for /f` dengan petikan bersarang: cmd memulangkan kosong tanpa ralat.
-set "TOKEN="
-set "TF=%TEMP%\tuah_token_%RANDOM%.txt"
-"%PY%" -c "from backend.auth import token_semasa;print(token_semasa())" > "%TF%" 2>"%ERR%"
-if exist "%TF%" set /p TOKEN=<"%TF%"
-del "%TF%" >nul 2>&1
-if not defined TOKEN (
-  echo   GAGAL: token tidak dapat dijana. Ralat sebenar:
-  type "%ERR%" 2>nul
+echo [2/3] Menyemak token sambungan (nilai token tidak dicetak)...
+"%PY%" -m backend.auth --semak
+if errorlevel 1 (
+  echo.
+  echo   GAGAL: token sambungan tidak dapat dimuatkan atau dijana.
+  echo   Ralat sebenar dipaparkan di atas.
   echo   Ujian pantas: .venv\Scripts\python.exe -c "import backend.auth"
   pause
   exit /b 1
 )
-echo   Token: %TOKEN%
 
-echo [3/4] Membuka pelayar pada mesin ini (4 saat)...
-rem Token dihantar melalui FRAGMEN (#token=), bukan ?token=: pelayar tidak
-rem menghantar fragmen kepada pelayan, jadi token tidak masuk log akses.
-start "" powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 4; Start-Process '%URL%/#token=%TOKEN%'"
-
-echo [4/4] Memulakan pelayan pada 0.0.0.0:%PORT% ...
+echo [3/3] Memulakan pelayan pada %HOST%:%PORT% ...
 echo.
-echo   Mesin ini          : %URL%/
-if defined TSIP echo   Telefon (Tailscale): http://%TSIP%:%PORT%/
-if defined LANIP echo   Telefon (WiFi sama) : http://%LANIP%:%PORT%/
-echo   Token              : %TOKEN%
+echo   Pelayar mesin ini : %URL%/
+if defined TSIP echo   Telefon (Tailscale): %URL%/
 echo.
-if not defined TSIP if defined LANIP (
-  echo   Nota: telefon mesti pada WiFi yang sama DAN Windows Firewall mesti
-  echo   membenarkan port %PORT%. Jika telefon tidak dapat menyambung,
-  echo   jalankan sekali dalam PowerShell sebagai Administrator:
-  echo     netsh advfirewall firewall add rule name="TUAH AI %PORT%" dir=in action=allow protocol=TCP localport=%PORT%
-  echo.
-)
+echo   Token TIDAK dicetak di skrin ini. Untuk memaparkannya secara sedar:
+echo     .venv\Scripts\python.exe -m backend.auth --tunjuk
+echo   Kemudian masukkan token itu pada gerbang "Sambungan" di pelayar.
+echo.
 echo   Henti: Ctrl+C
 echo.
 
-"%PY%" -m uvicorn backend.main:app --host 0.0.0.0 --port %PORT%
+rem Pelayar dibuka tanpa token dalam baris arahan. Token dimasukkan melalui
+rem gerbang sambungan, jadi ia tidak muncul dalam sejarah proses/log konsol.
+start "" powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 4; Start-Process '%URL%/'"
+
+"%PY%" -m uvicorn backend.main:app --host %HOST% --port %PORT%
 set "KOD=%ERRORLEVEL%"
 if not "%KOD%"=="0" (
   echo.

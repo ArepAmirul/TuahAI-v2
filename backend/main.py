@@ -58,7 +58,7 @@ async def _hayat(_app: FastAPI):
         print(f"  Token: {auth.token_semasa()}")
     else:
         print(f"  Token: tidak dicetak (sumber: {auth.sumber()}).")
-        print("  Papar sekali: TUAH_CETAK_TOKEN=1 python -m uvicorn backend.main:app")
+        print("  Papar bila perlu: .venv\\Scripts\\python.exe -m backend.auth --tunjuk")
     if auth.sumber() == "fail":
         print(f"  Fail token: {auth.laluan_token()}")
     ralat_kunci = auth.sumber_ralat_kunci()
@@ -69,11 +69,18 @@ async def _hayat(_app: FastAPI):
 
 
 
-app = FastAPI(title=NAMA_SISTEM, version=VERSI, docs_url="/api/dokumen", lifespan=_hayat)
+app = FastAPI(
+    title=NAMA_SISTEM,
+    version=VERSI,
+    docs_url="/api/dokumen",
+    # ReDoc dimatikan: ia laluan awam tambahan tanpa nilai operasi.
+    redoc_url=None,
+    lifespan=_hayat,
+)
 
 
 class TokenTengah(BaseHTTPMiddleware):
-    """Tolak permintaan /api yang tidak membawa token sah.
+    """Tolak permintaan /api dan skema OpenAPI yang tidak membawa token sah.
 
     Didaftarkan SEBELUM CORS supaya CORS berada paling luar. Jika tidak,
     respons 401 keluar tanpa header CORS dan pelayar melaporkannya sebagai
@@ -81,16 +88,17 @@ class TokenTengah(BaseHTTPMiddleware):
     masalahnya token, bukan rangkaian.
     """
 
-    # Verdict: /api/dokumen SELAMAT dikecualikan. Ia hanya cangkerang HTML
-    # Swagger UI tanpa data aplikasi; skema OpenAPI (/openapi.json) memang
-    # boleh dibaca tanpa token kerana pelayan ini loopback sahaja. Mengecualikan
-    # halaman itu tidak menambah pendedahan baharu, tetapi membolehkan Tuan
-    # menyemak API tanpa menampal token ke dalam pelayar.
+    # Verdict: /api/dokumen SELAMAT dikecualikan kerana ia hanya cangkerang HTML
+    # Swagger UI tanpa data aplikasi. Skema OpenAPI (/openapi.json) TIDAK
+    # dikecualikan: pelayan ini bukan "loopback sahaja" — start_tuah_lan.bat
+    # boleh mendengarnya pada IP Tailscale, jadi skema laluan (peta serangan)
+    # mesti memerlukan token juga. /redoc dimatikan sepenuhnya.
     LALUAN_AWAM = ("/api/dokumen",)
 
     async def dispatch(self, request: Request, call_next):
         laluan = request.url.path
-        if request.method == "OPTIONS" or not laluan.startswith("/api") or laluan in self.LALUAN_AWAM:
+        dilindungi = laluan.startswith("/api") or laluan == "/openapi.json"
+        if request.method == "OPTIONS" or not dilindungi or laluan in self.LALUAN_AWAM:
             return await call_next(request)
         if not auth.sama(auth.dari_header(request.headers.get("authorization"))):
             return JSONResponse(

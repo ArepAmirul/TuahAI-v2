@@ -283,16 +283,44 @@
     });
   }
 
+  const CUBAAN_MAKS_WS = 6;
+  let wsDihentikan = false;
+
+  function hentikanSambungWS(mesej) {
+    wsDihentikan = true;
+    bersambung = false;
+    kemasKeadaan();
+    try {
+      if (ws) ws.close();
+    } catch (e) {
+      /* diabaikan */
+    }
+    ws = null;
+    bukaGerbang(mesej);
+    toast(mesej, true);
+  }
+
   async function sambungWS() {
+    if (wsDihentikan) return;
     if (!window.TuahKonfig || !window.TuahKonfig.adaToken) return;
     let tiket = "";
     try {
       // Token jangka panjang TIDAK masuk URL: tukar kepada tiket sekali guna.
       tiket = (await get("/api/ws-tiket")).tiket;
     } catch (e) {
+      // 401/403 = kelayakan ditolak. Cuba semula tidak akan membantu dan
+      // hanya menghasilkan gelung tanpa henti; tunjuk gerbang sambungan.
+      if (e.status === 401 || e.status === 403) {
+        hentikanSambungWS(
+          "Sesi masa nyata ditolak oleh pelayan (" + e.status + "). " +
+          "Masukkan token sambungan yang sah untuk menyambung semula."
+        );
+        return;
+      }
       jadualSemulaWS();
       return;
     }
+    if (wsDihentikan) return;
     const alamat = window.TuahKonfig.wsUrl("/ws/keadaan") + "?tiket=" + encodeURIComponent(tiket);
     try {
       ws = new WebSocket(alamat);
@@ -317,7 +345,17 @@
         kemasKeadaan();
       }
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      ws = null;
+      // 4401 = tiket tidak sah/luput, 1008 = pelanggaran dasar. Kedua-duanya
+      // keputusan pelayan, bukan gangguan rangkaian: berhenti, jangan ulang.
+      if (ev && (ev.code === 4401 || ev.code === 1008)) {
+        hentikanSambungWS(
+          "Sesi masa nyata ditolak oleh pelayan (kod " + ev.code + "). " +
+          "Muat semula halaman dan masukkan token semula."
+        );
+        return;
+      }
       jadualSemulaWS();
     };
     ws.onerror = () => {
@@ -328,7 +366,15 @@
   function jadualSemulaWS() {
     bersambung = false;
     kemasKeadaan();
-    cubaan = Math.min(cubaan + 1, 6);
+    if (wsDihentikan) return;
+    if (cubaan >= CUBAAN_MAKS_WS) {
+      hentikanSambungWS(
+        "Sambungan masa nyata gagal selepas " + CUBAAN_MAKS_WS +
+        " cubaan. Semak pelayan, kemudian muat semula halaman."
+      );
+      return;
+    }
+    cubaan += 1;
     setTimeout(sambungWS, Math.min(1000 * Math.pow(1.7, cubaan), 15000));
   }
 

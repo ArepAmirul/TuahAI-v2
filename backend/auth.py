@@ -22,6 +22,7 @@ import hmac
 import os
 import secrets
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -268,3 +269,51 @@ def reset_untuk_ujian() -> None:
         _sumber = ""
         _ralat_kunci = ""
         _tiket.clear()
+
+
+# -------------------------------------------------------------------- CLI
+def _cli(argv: list[str] | None = None) -> int:
+    """CLI kecil untuk pelancar: ``--semak`` (selamat) atau ``--tunjuk`` (sedar).
+
+    ``--semak`` hanya mengesahkan token boleh dimuatkan dan menyatakan
+    sumbernya — ia tidak pernah mencetak nilai token. ``--tunjuk`` mencetak
+    token kerana Tuan memintanya secara eksplisit pada konsol yang dia kawal;
+    itulah satu-satunya jalan token dipaparkan tanpa TUAH_CETAK_TOKEN.
+    """
+    import argparse
+
+    penghurai = argparse.ArgumentParser(
+        prog="python -m backend.auth",
+        description="Token sambungan TUAH: semak (selamat) atau papar (sedar).",
+    )
+    pilihan = penghurai.add_mutually_exclusive_group(required=True)
+    pilihan.add_argument(
+        "--semak",
+        action="store_true",
+        help="Sahkan token boleh dimuatkan/dijana; jangan cetak nilainya.",
+    )
+    pilihan.add_argument(
+        "--tunjuk",
+        action="store_true",
+        help="Cetak token sambungan (untuk dimasukkan ke gerbang pelayar).",
+    )
+    args = penghurai.parse_args(argv)
+
+    try:
+        token = token_semasa()
+    except RuntimeError as exc:
+        print(f"RALAT: {exc}", file=sys.stderr)
+        return 1
+
+    if args.tunjuk:
+        print(token)
+        return 0
+
+    print(f"Token sah (sumber: {sumber()}).")
+    if sumber() == "fail":
+        print(f"Fail token: {laluan_token()}")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover - laluan CLI
+    raise SystemExit(_cli())

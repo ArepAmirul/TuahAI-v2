@@ -25,6 +25,8 @@ os.environ.pop("DEEPSEEK_API_KEY", None)
 TOKEN_UJIAN = "token-ujian-tuah-0123456789-abcdef"
 os.environ["TUAH_AUTH_TOKEN"] = TOKEN_UJIAN
 os.environ.pop("TUAH_CETAK_TOKEN", None)
+# Ujian mesti deterministik: CORS kosong bermaksud tiada CORSMiddleware dipasang.
+os.environ["TUAH_CORS_ORIGINS"] = ""
 
 # GERAK diuji tanpa .env sebenar: token n8n palsu membolehkan laluan webhook
 # diuji dengan urlopen tiruan. Ujian "belum dikonfigurasi" memadamnya sendiri.
