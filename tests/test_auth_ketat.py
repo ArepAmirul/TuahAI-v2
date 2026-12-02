@@ -20,11 +20,10 @@ from pathlib import Path
 
 import pytest
 from starlette.middleware.cors import CORSMiddleware
-from starlette.websockets import WebSocketDisconnect
 
 from backend import auth, config
 from backend.main import app
-from tests.conftest import TOKEN_UJIAN
+from tests.conftest import TOKEN_UJIAN, kod_tutup_ws
 
 AKAR = Path(__file__).resolve().parent.parent
 
@@ -104,20 +103,39 @@ def test_laluan_perwakilan_401_dengan_token_salah(laluan):
 
 # ------------------------------------------------------- (b) kod tutup WS
 def test_ws_tanpa_tiket_ditutup_dengan_kod_4401(klien):
-    with pytest.raises(WebSocketDisconnect) as maklumat:
-        with klien.websocket_connect("/ws/keadaan"):
-            pass
-    assert maklumat.value.code == 4401
+    """Kod 4401 mesti sampai selepas accept(), bukan 403 handshake."""
+    assert kod_tutup_ws(klien, "/ws/keadaan") == 4401
+
+
+def test_ws_subprotokol_tanpa_tiket_ditutup_dengan_kod_4401(klien):
+    assert kod_tutup_ws(klien, "/ws/keadaan", subprotokol=["tuah.v1"]) == 4401
 
 
 def test_ws_tiket_hangus_ditutup_dengan_kod_4401(klien):
     tiket = klien.get("/api/ws-tiket").json()["tiket"]
-    with klien.websocket_connect(f"/ws/keadaan?tiket={tiket}") as ws:
+    with klien.websocket_connect(
+        "/ws/keadaan", subprotocols=["tuah.v1", f"tuah.tiket.{tiket}"]
+    ) as ws:
         assert ws.receive_json()["jenis"] == "keadaan"
-    with pytest.raises(WebSocketDisconnect) as maklumat:
-        with klien.websocket_connect(f"/ws/keadaan?tiket={tiket}"):
-            pass
-    assert maklumat.value.code == 4401
+    assert kod_tutup_ws(
+        klien, "/ws/keadaan", subprotokol=["tuah.v1", f"tuah.tiket.{tiket}"]
+    ) == 4401
+
+
+def test_ws_subprotokol_dipilih_semula(klien):
+    """Pelayar menggagalkan sambungan jika pelayan tidak echo subprotokol."""
+    tiket = klien.get("/api/ws-tiket").json()["tiket"]
+    with klien.websocket_connect(
+        "/ws/keadaan", subprotocols=["tuah.v1", f"tuah.tiket.{tiket}"]
+    ) as ws:
+        assert ws.accepted_subprotocol == "tuah.v1"
+        assert ws.receive_json()["jenis"] == "keadaan"
+
+
+def test_ws_tiket_palsu_melalui_subprotokol_ditutup_4401(klien):
+    assert kod_tutup_ws(
+        klien, "/ws/keadaan", subprotokol=["tuah.v1", "tuah.tiket.palsu"]
+    ) == 4401
 
 
 # ------------------------------------------------------------- (c) CORS
@@ -159,12 +177,13 @@ def test_tiket_sekali_guna_pada_websocket_dan_tiada_token_dalam_respons(klien):
     assert TOKEN_UJIAN not in json.dumps(data)
     assert TOKEN_UJIAN not in data["tiket"]
 
-    with klien.websocket_connect(f"/ws/keadaan?tiket={data['tiket']}") as ws:
+    with klien.websocket_connect(
+        "/ws/keadaan", subprotocols=["tuah.v1", f"tuah.tiket.{data['tiket']}"]
+    ) as ws:
         assert ws.receive_json()["jenis"] == "keadaan"
-    with pytest.raises(WebSocketDisconnect) as maklumat:
-        with klien.websocket_connect(f"/ws/keadaan?tiket={data['tiket']}"):
-            pass
-    assert maklumat.value.code == 4401
+    assert kod_tutup_ws(
+        klien, "/ws/keadaan", subprotokol=["tuah.v1", f"tuah.tiket.{data['tiket']}"]
+    ) == 4401
 
 
 def test_ttl_tiket_tidak_melebihi_60_saat(monkeypatch):
@@ -193,10 +212,9 @@ def test_tiket_luput_ditolak_oleh_websocket(klien, monkeypatch):
     monkeypatch.setattr(auth, "_sekarang", lambda: jam["t"])
     data = klien.get("/api/ws-tiket").json()
     jam["t"] += float(data["ttl"]) + 1.0
-    with pytest.raises(WebSocketDisconnect) as maklumat:
-        with klien.websocket_connect(f"/ws/keadaan?tiket={data['tiket']}"):
-            pass
-    assert maklumat.value.code == 4401
+    assert kod_tutup_ws(
+        klien, "/ws/keadaan", subprotokol=["tuah.v1", f"tuah.tiket.{data['tiket']}"]
+    ) == 4401
     # Tiket luput mesti dibuang, bukan disimpan untuk cubaan berulang.
     assert auth.guna_tiket(data["tiket"]) is False
 

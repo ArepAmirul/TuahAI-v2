@@ -7,6 +7,7 @@ tanpa header secara eksplisit.
 """
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import tempfile
@@ -34,6 +35,7 @@ os.environ.setdefault("TUAH_N8N_TOKEN", "token-n8n-ujian")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
 from backend import auth, store  # noqa: E402
 from backend.main import app  # noqa: E402
@@ -61,3 +63,88 @@ def klien_tanpa_token():
     store.reset_untuk_ujian()
     with TestClient(app) as c:
         yield c
+
+
+# ------------------------------------------------------- bantuan WebSocket
+def kod_tutup_ws(klien, alamat: str, subprotokol: list[str] | None = None) -> int:
+    """Buka WS melalui TestClient, tunggu penutupan pelayan, pulangkan kod tutup.
+
+    Menggunakan ``receive_json`` (bukan hanya ``pytest.raises`` di sekeliling
+    ``websocket_connect``) supaya kod tutup yang diuji ialah kod yang BENAR-BENAR
+    dihantar pelayan selepas ``accept()``. Ujian peringkat wayar dalam
+    ``tests/test_ws_wayar.py`` ialah bukti utama; helper ini untuk TestClient.
+    """
+    with klien.websocket_connect(alamat, subprotocols=subprotokol) as ws:
+        try:
+            ws.receive_json()
+        except WebSocketDisconnect as exc:
+            return exc.code
+    raise AssertionError("pelayan tidak menutup sambungan dalam ujian")
+
+
+class _RekodLog(logging.Handler):
+    """Penangkap baris log uvicorn (akses + ralat) untuk ujian peringkat wayar."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.baris: list[str] = []
+
+    def emit(self, rekod: logging.LogRecord) -> None:
+        self.baris.append(f"{rekod.name}|{rekod.levelname}|{rekod.getMessage()}")
+
+    def kosongkan(self) -> None:
+        self.baris.clear()
+
+    def teks(self) -> str:
+        return "\n".join(self.baris)
+
+
+@pytest.fixture(scope="session")
+def pelayan_hidup():
+    """Uvicorn sebenar pada port sementara, dengan penangkap log.
+
+    TestClient tidak dapat membezakan ``close(4401)`` SEBELUM ``accept()``
+    (ditukar uvicorn kepada HTTP 403, pelayar nampak 1006) daripada
+    ``close(4401)`` SELEPAS ``accept()``. Fixture ini memberi ujian akses
+    kepada kod tutup sebenar di wayar dan kepada log yang ditulis uvicorn.
+    """
+    import threading
+    import time
+
+    import uvicorn
+
+    rekod = _RekodLog()
+    loggers = [logging.getLogger("uvicorn.access"), logging.getLogger("uvicorn.error")]
+    for logger in loggers:
+        logger.addHandler(rekod)
+        logger.setLevel(logging.INFO)
+
+    konfig = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=0,
+        log_level="info",
+        log_config=None,
+        access_log=True,
+        lifespan="on",
+    )
+    pelayan = uvicorn.Server(konfig)
+    benang = threading.Thread(target=pelayan.run, daemon=True, name="uvicorn-ujian")
+    benang.start()
+    had = time.time() + 20
+    while not pelayan.started and time.time() < had:
+        time.sleep(0.02)
+    if not pelayan.started:
+        pytest.fail("pelayan ujian (uvicorn) gagal bermula dalam 20 saat")
+    port = pelayan.servers[0].sockets[0].getsockname()[1]
+    try:
+        yield {
+            "uri": f"ws://127.0.0.1:{port}/ws/keadaan",
+            "log": rekod,
+            "port": port,
+        }
+    finally:
+        pelayan.should_exit = True
+        benang.join(timeout=15)
+        for logger in loggers:
+            logger.removeHandler(rekod)

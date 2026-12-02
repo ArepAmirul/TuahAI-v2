@@ -52,9 +52,14 @@ melaporkan modul berkenaan sebagai belum disambung.
    `.venv\Scripts\python.exe -m backend.auth --tunjuk`, kemudian masukkan melalui
    gerbang sambungan di pelayar. Jangan dedahkan melalui `0.0.0.0`, terowong atau
    proksi songsang tanpa TLS + pengesahan tambahan.
-1a. **WebSocket menggunakan tiket sekali guna.** `GET /api/ws-tiket` menukar token kepada tiket
-   (<= 60 saat, sekali guna) yang dihantar sebagai `?tiket=`. Uvicorn merekod tiket itu dalam log
-   akses; ia tidak berguna selepas satu cubaan. Token jangka panjang tidak pernah masuk URL.
+1a. **WebSocket menggunakan tiket sekali guna melalui subprotokol.** `GET /api/ws-tiket`
+   menukar token kepada tiket (<= 60 saat, sekali guna). Klien menghantar tiket dalam
+   senarai `Sec-WebSocket-Protocol` sebagai `tuah.tiket.<tiket>`; pelayan memilih
+   `tuah.v1` dan menebus tiket itu. Header handshake tidak muncul dalam log akses
+   uvicorn, jadi tiket **tidak** direkod. Fallback `?tiket=` masih disokong untuk
+   `curl`/ujian, tetapi URL itu **akan** muncul dalam log akses — sebab itu arahan
+   mula yang disyorkan (`start_tuah.bat`, `start_tuah_lan.bat`, README) menggunakan
+   `--no-access-log`. Token jangka panjang tidak pernah masuk URL.
 1b. **Skema OpenAPI dilindungi, ReDoc dimatikan.** `/openapi.json` memerlukan token yang sama
    seperti `/api/*`; `/redoc` tiada langsung. `/api/dokumen` (cangkerang Swagger UI) masih boleh
    dibuka tanpa token tetapi tidak dapat memuatkan skema tanpanya — halaman itu tiada data aplikasi.

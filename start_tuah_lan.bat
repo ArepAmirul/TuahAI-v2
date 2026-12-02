@@ -72,7 +72,10 @@ rem Pelayar dibuka tanpa token dalam baris arahan. Token dimasukkan melalui
 rem gerbang sambungan, jadi ia tidak muncul dalam sejarah proses/log konsol.
 start "" powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 4; Start-Process '%URL%/'"
 
-"%PY%" -m uvicorn backend.main:app --host %HOST% --port %PORT%
+rem --no-access-log: klien baharu menghantar tiket WS melalui subprotokol
+rem (tidak masuk log), tetapi fallback ?tiket= masih akan muncul dalam log
+rem akses. Log akses dimatikan secara lalai supaya tiket tidak pernah tersimpan.
+"%PY%" -m uvicorn backend.main:app --host %HOST% --port %PORT% --no-access-log
 set "KOD=%ERRORLEVEL%"
 if not "%KOD%"=="0" (
   echo.

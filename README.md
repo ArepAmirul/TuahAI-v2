@@ -24,8 +24,12 @@ uv venv --python 3.12 .venv
 # Set dalam persekitaran, bukan dalam fail repo:
 export TUAH_LLM_API_KEY="..."        # atau DEEPSEEK_API_KEY
 
-.venv/Scripts/python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8765
+.venv/Scripts/python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8765 --no-access-log
 ```
+
+`--no-access-log` disyorkan: klien WebSocket menghantar tiket sekali guna melalui
+subprotokol (bukan URL) dan tidak masuk log, tetapi fallback `?tiket=` untuk `curl`
+**akan** muncul dalam log akses uvicorn. Lihat `docs/limitations.md` §1a.
 
 Buka <http://127.0.0.1:8765>. Atau hanya jalankan **`start_tuah.bat`** —
 ia memeriksa venv, pakej, `.env` dan konflik port sebelum memulakan pelayan.

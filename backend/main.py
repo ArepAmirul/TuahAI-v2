@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import platform
+import re
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -591,17 +593,102 @@ async def ibadah_doa_tag() -> dict:
 
 
 # ------------------------------------------------------------- WebSocket
+#: Subprotokol tetap yang dipilih pelayan. Klien menghantar tiket sebagai
+#: ``tuah.tiket.<tiket>`` dalam senarai ``Sec-WebSocket-Protocol`` dan pelayan
+#: memilih ``tuah.v1``. Header handshake tidak masuk log akses uvicorn, jadi
+#: tiket tidak lagi muncul dalam log (berbeza dengan ``?tiket=``).
+SUBPROTOKOL_WS = "tuah.v1"
+AWALAN_TIKET_WS = "tuah.tiket."
+
+#: Aksara sah nilai subprotokol (token RFC 7230). Nilai pelik ditolak sebelum
+#: ia boleh masuk header respons.
+_AKSARA_PROTOKOL = frozenset(
+    "!#$%&'*+-.^_`|~0123456789"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+)
+
+
+class _SuntingTiketLog(logging.Filter):
+    """Ganti nilai ``?tiket=`` dengan ``<disunting>`` dalam baris log uvicorn.
+
+    Uvicorn merekod baris ``"WebSocket /ws/keadaan?tiket=..." [accepted]``
+    melalui logger ``uvicorn.error`` (bukan ``uvicorn.access``), jadi
+    ``--no-access-log`` sahaja TIDAK memadai untuk fallback query. Penapis ini
+    menjadikan fallback selamat juga, tanpa menyembunyikan baris log lain.
+    """
+
+    _corak = re.compile(r"([?&]tiket=)[^&\s\"]+")
+
+    def filter(self, record: logging.LogRecord) -> bool:  # noqa: A003 - API logging
+        try:
+            mesej = record.getMessage()
+        except Exception:  # noqa: BLE001 - log tidak boleh menggagalkan permintaan
+            return True
+        if "tiket=" not in mesej:
+            return True
+        if "<disunting>" in mesej:
+            return True
+        record.msg = self._corak.sub(r"\1<disunting>", mesej)
+        record.args = ()
+        return True
+
+
+def _pasang_penapis_log() -> None:
+    """Pasang penapis sekali sahaja pada logger akses/ralat uvicorn."""
+    for nama in ("uvicorn.access", "uvicorn.error"):
+        logger = logging.getLogger(nama)
+        if not any(isinstance(f, _SuntingTiketLog) for f in logger.filters):
+            logger.addFilter(_SuntingTiketLog())
+
+
+_pasang_penapis_log()
+
+
+def _protokol_sah(nilai: str) -> bool:
+    return bool(nilai) and len(nilai) <= 128 and all(a in _AKSARA_PROTOKOL for a in nilai)
+
+
+def _tiket_daripada_subprotokol(protokol: list[str]) -> str:
+    """Ambil tiket daripada ``tuah.tiket.<tiket>`` dalam senarai subprotokol."""
+    for nilai in protokol:
+        if nilai.startswith(AWALAN_TIKET_WS) and _protokol_sah(nilai):
+            return nilai[len(AWALAN_TIKET_WS):]
+    return ""
+
+
+def _subprotokol_balas(protokol: list[str]) -> str | None:
+    """Pilih SATU subprotokol yang ditawarkan klien untuk diecho semula.
+
+    Pelayar menggagalkan sambungan (1006) jika pelayan tidak memilih mana-mana
+    subprotokol yang ditawarkan. Jadi echo WAJIB berlaku pada laluan terima
+    DAN laluan tolak — jika tidak, kod 4401 tidak sampai ke pelayar.
+    """
+    sah = [p for p in protokol if _protokol_sah(p)]
+    if SUBPROTOKOL_WS in sah:
+        return SUBPROTOKOL_WS
+    return sah[0] if sah else None
+
+
 @app.websocket("/ws/keadaan")
 async def ws_keadaan(ws: WebSocket) -> None:
     # Token jangka panjang TIDAK dibenarkan dalam URL: URL tersimpan dalam log
     # akses, sejarah pelayar dan proksi. Klien menukar token (header Authorization
     # pada /api/ws-tiket) kepada tiket sekali guna, kemudian membuka
-    # /ws/keadaan?tiket=<tiket>. Tiket luput <= 60 saat dan hangus selepas satu
-    # cubaan, jadi kebocoran URL hanya memberi satu sambungan yang sudah mati.
-    if not auth.guna_tiket(ws.query_params.get("tiket")):
+    # /ws/keadaan dengan subprotokol ``tuah.tiket.<tiket>`` (jalur utama) atau
+    # ``?tiket=<tiket>`` (fallback curl/ujian). Tiket luput <= 60 saat dan
+    # hangus selepas satu cubaan.
+    protokol = list(ws.scope.get("subprotocols") or [])
+    balas = _subprotokol_balas(protokol)
+    tiket = _tiket_daripada_subprotokol(protokol) or ws.query_params.get("tiket")
+    if not auth.guna_tiket(tiket):
+        # PENTING: accept() DAHULU, baru close(4401). Uvicorn menukar close()
+        # sebelum accept() menjadi penolakan handshake HTTP 403; pelayar
+        # kemudian melaporkan 1006, bukan 4401, dan cabang 4401 di app.js
+        # menjadi kod mati (audit JEBAT a326792, syarat S1).
+        await ws.accept(subprotocol=balas)
         await ws.close(code=4401, reason="tiket tidak sah atau sudah luput")
         return
-    await ws.accept()
+    await ws.accept(subprotocol=balas)
     q = mesin.langgan()
     await ws.send_text(json.dumps({"jenis": "keadaan", **mesin.snapshot()}, ensure_ascii=False))
     try:

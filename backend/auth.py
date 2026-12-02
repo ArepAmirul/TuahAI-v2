@@ -130,7 +130,7 @@ def sumber_ralat_kunci() -> str:
 
 
 def _muat_token() -> str:
-    global _sumber
+    global _sumber, _ralat_kunci
     persekitaran = os.environ.get("TUAH_AUTH_TOKEN", "").strip()
     if persekitaran:
         _sumber = "persekitaran"
@@ -145,6 +145,11 @@ def _muat_token() -> str:
                 "menjana token baharu, atau tetapkan TUAH_AUTH_TOKEN."
             )
         _sumber = "fail"
+        # Fail sedia ada mungkin dicipta versi lama, disalin, atau dipulihkan
+        # daripada backup tanpa ACL. Kunci semula pada setiap mula — bukan
+        # hanya semasa penciptaan — supaya token tidak kekal boleh dibaca
+        # pengguna lain selepas restart (audit JEBAT a326792, syarat S3).
+        _ralat_kunci = _kunci_fail(laluan)
         return sahkan_token(teks)
 
     token = jana_token()

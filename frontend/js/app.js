@@ -321,9 +321,14 @@
       return;
     }
     if (wsDihentikan) return;
-    const alamat = window.TuahKonfig.wsUrl("/ws/keadaan") + "?tiket=" + encodeURIComponent(tiket);
+    // Tiket dihantar sebagai subprotokol (header handshake), bukan dalam URL:
+    // header tidak masuk log akses uvicorn, URL masuk. Pelayan memilih
+    // "tuah.v1" dan membaca "tuah.tiket.<tiket>" daripada senarai yang sama.
+    const protokol = ["tuah.v1"];
+    if (tiket) protokol.push("tuah.tiket." + tiket);
+    const alamat = window.TuahKonfig.wsUrl("/ws/keadaan");
     try {
-      ws = new WebSocket(alamat);
+      ws = new WebSocket(alamat, protokol);
     } catch (e) {
       jadualSemulaWS();
       return;

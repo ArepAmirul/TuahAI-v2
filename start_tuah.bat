@@ -66,7 +66,7 @@ echo [5/5] Memulakan pelayan...
 echo   URL : %URL%
 echo   Henti: Ctrl+C
 echo.
-"%PY%" -m uvicorn backend.main:app --host 127.0.0.1 --port %PORT%
+"%PY%" -m uvicorn backend.main:app --host 127.0.0.1 --port %PORT% --no-access-log
 set "KOD=%ERRORLEVEL%"
 if not "%KOD%"=="0" (
   echo.

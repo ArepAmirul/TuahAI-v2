@@ -10,11 +10,10 @@ import os
 
 import pytest
 from fastapi.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
 
 from backend import auth, config, store
 from backend.main import app
-from tests.conftest import TOKEN_UJIAN
+from tests.conftest import TOKEN_UJIAN, kod_tutup_ws
 
 
 # ------------------------------------------------------------ unit fungsi
@@ -152,33 +151,36 @@ def test_ws_tiket_ttl_pendek(klien):
 
 
 def test_ws_tanpa_tiket_ditolak(klien):
-    with pytest.raises(WebSocketDisconnect):
-        with klien.websocket_connect("/ws/keadaan"):
-            pass
+    assert kod_tutup_ws(klien, "/ws/keadaan") == 4401
 
 
 def test_ws_token_jangka_panjang_dalam_url_ditolak(klien):
     """URL tidak boleh menjadi saluran token jangka panjang."""
-    with pytest.raises(WebSocketDisconnect):
-        with klien.websocket_connect(f"/ws/keadaan?token={TOKEN_UJIAN}"):
-            pass
+    assert kod_tutup_ws(klien, f"/ws/keadaan?token={TOKEN_UJIAN}") == 4401
 
 
 def test_ws_tiket_sah_diterima(klien):
     tiket = klien.get("/api/ws-tiket").json()["tiket"]
-    with klien.websocket_connect(f"/ws/keadaan?tiket={tiket}") as ws:
+    with klien.websocket_connect(
+        "/ws/keadaan", subprotocols=["tuah.v1", f"tuah.tiket.{tiket}"]
+    ) as ws:
         mesej = ws.receive_json()
     assert mesej["jenis"] == "keadaan"
     assert mesej["keadaan"]
+
+
+def test_ws_fallback_query_tiket_sah_diterima(klien):
+    """Fallback ?tiket= kekal untuk curl/ujian, walaupun bukan jalur utama."""
+    tiket = klien.get("/api/ws-tiket").json()["tiket"]
+    with klien.websocket_connect(f"/ws/keadaan?tiket={tiket}") as ws:
+        assert ws.receive_json()["jenis"] == "keadaan"
 
 
 def test_ws_tiket_sekali_guna_ditolak_penggunaan_kedua(klien):
     tiket = klien.get("/api/ws-tiket").json()["tiket"]
     with klien.websocket_connect(f"/ws/keadaan?tiket={tiket}") as ws:
         assert ws.receive_json()["jenis"] == "keadaan"
-    with pytest.raises(WebSocketDisconnect):
-        with klien.websocket_connect(f"/ws/keadaan?tiket={tiket}"):
-            pass
+    assert kod_tutup_ws(klien, f"/ws/keadaan?tiket={tiket}") == 4401
 
 
 def test_ws_tiket_luput_ditolak(klien, monkeypatch):
@@ -187,9 +189,7 @@ def test_ws_tiket_luput_ditolak(klien, monkeypatch):
     tiket = auth.cipta_tiket(ttl=10)["tiket"]
     jam["t"] += 11
     assert auth.guna_tiket(tiket) is False
-    with pytest.raises(WebSocketDisconnect):
-        with klien.websocket_connect(f"/ws/keadaan?tiket={tiket}"):
-            pass
+    assert kod_tutup_ws(klien, f"/ws/keadaan?tiket={tiket}") == 4401
 
 
 def test_tiket_tidak_boleh_ditebus_dua_kali_dalam_proses():
