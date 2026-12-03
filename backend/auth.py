@@ -185,14 +185,38 @@ def _tulis_token(token: str, laluan: Path) -> None:
 def _kunci_fail(laluan: Path) -> str:
     """Hadkan fail token kepada pengguna semasa. Pulangkan mesej ralat (jika ada).
 
-    Windows: ``icacls`` membuang warisan dan memberi akses penuh kepada pemilik
-    sahaja. POSIX: mod 0600. Token tidak pernah dimasukkan ke dalam arahan.
+    Windows: DACL diganti sepenuhnya, bukan sekadar dikemas kini.
+
+    * ``/inheritance:r`` sahaja TIDAK membuang ACE eksplisit — fail yang pernah
+      dikongsi (salinan, backup, versi lama) akan kekal boleh dibaca pengguna
+      lain walaupun selepas dikunci semula (audit JEBAT B1).
+    * ``/reset`` memulihkan DACL daripada warisan induk, iaitu membuang SEMUA
+      ACE eksplisit termasuk ``Everyone``. Ia tidak boleh dicampur dengan
+      pilihan lain dalam satu panggilan ``icacls`` (kod 87), jadi dua langkah
+      berasingan diperlukan.
+    * DACL kemudian disahkan: tepat satu ACE, milik pemilik, tanpa warisan.
+      Kod pulangan ``icacls`` sahaja tidak cukup untuk membuktikan penggantian.
+
+    POSIX: mod 0600. Token tidak pernah dimasukkan ke dalam arahan.
     """
     try:
         if os.name == "nt":
             pengguna = os.environ.get("USERNAME") or os.environ.get("USER") or ""
             if not pengguna:
                 return "USERNAME tidak diketahui; ACL token tidak dikunci."
+            # Langkah 1: buang semua ACE eksplisit asing dengan memulihkan DACL
+            # warisan induk. Jika ini gagal, langkah 2 masih dijalankan supaya
+            # fail sekurang-kurangnya tidak boleh dibaca pengguna lain secara
+            # meluas, dan kegagalan dilaporkan melalui mesej ralat.
+            hasil = subprocess.run(
+                ["icacls", str(laluan), "/reset"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            ralat = "" if hasil.returncode == 0 else f"icacls /reset gagal (kod {hasil.returncode}). "
+            # Langkah 2: matikan warisan dan beri akses penuh kepada pemilik sahaja.
             hasil = subprocess.run(
                 ["icacls", str(laluan), "/inheritance:r", "/grant:r", f"{pengguna}:F"],
                 capture_output=True,
@@ -201,12 +225,40 @@ def _kunci_fail(laluan: Path) -> str:
                 check=False,
             )
             if hasil.returncode != 0:
-                return f"icacls gagal (kod {hasil.returncode})."
-            return ""
+                return ralat + f"icacls gagal (kod {hasil.returncode})."
+            # Langkah 3: sahkan hasilnya, jangan percaya kod pulangan sahaja.
+            return ralat + _sahkan_dacl_tunggal(laluan, pengguna)
         laluan.chmod(0o600)
         return ""
     except Exception as exc:  # noqa: BLE001 - kegagalan ACL tidak boleh mendedahkan token
         return f"ACL token gagal: {type(exc).__name__}."
+
+
+def _sahkan_dacl_tunggal(laluan: Path, pengguna: str) -> str:
+    """Sahkan DACL fail mengandungi tepat satu ACE milik ``pengguna``.
+
+    ``icacls`` mencetak satu baris bagi setiap ACE (baris pertama turut
+    memuatkan laluan fail). Penanda ``(I)`` bermakna ACL masih diwarisi, dan
+    lebih daripada satu baris bermakna ada prinsipal asing yang tinggal.
+    Pulangkan mesej ralat, atau string kosong jika DACL betul.
+    """
+    hasil = subprocess.run(
+        ["icacls", str(laluan)], capture_output=True, text=True, timeout=15, check=False
+    )
+    if hasil.returncode != 0:
+        return f"Pengesahan ACL gagal (kod {hasil.returncode})."
+    baris_ace = [baris for baris in hasil.stdout.splitlines() if ":(" in baris]
+    if len(baris_ace) != 1:
+        return f"ACL token mengandungi {len(baris_ace)} ACE (sepatutnya 1)."
+    ace = baris_ace[0].lower()
+    if "(i)" in ace:
+        return "ACL token masih mewarisi kebenaran induk."
+    nama = pengguna.lower()
+    # icacls memaparkan prinsipal sebagai DOMAIN\pengguna:(...); terima juga
+    # bentuk tanpa domain supaya pengesahan tidak bergantung pada format.
+    if f"\\{nama}:(" not in ace and f" {nama}:(" not in ace:
+        return "ACL token tidak eksklusif kepada pengguna semasa."
+    return ""
 
 
 # ---------------------------------------------------------------- tiket WS

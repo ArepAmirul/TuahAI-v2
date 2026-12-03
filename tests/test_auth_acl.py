@@ -1,12 +1,16 @@
-"""Ujian penguncian fail token (syarat S3 audit JEBAT a326792).
+"""Ujian penguncian fail token (syarat S3 audit JEBAT a326792 + B1 audit B1).
 
 Audit mendapati mutasi M6 — membuang pemanggilan ``_kunci_fail`` — masih
-lulus seluruh suite. Ujian di sini memeriksa dua lapisan:
+lulus seluruh suite. Ujian di sini memeriksa tiga lapisan:
 
 * **Spy**: ``_kunci_fail`` MESTI dipanggil selepas token ditulis dan setiap
   kali fail token sedia ada dimuatkan semula (restart).
 * **ACL sebenar**: ``icacls`` fail token hanya mengandungi SATU ACE (pemilik)
   dan tiada ACE warisan ``(I)``. Ini gagal jika penguncian dibuang.
+* **DACL diganti (B1)**: ACE eksplisit asing (``Everyone``) yang sudah ada
+  pada fail token mesti DIBUANG oleh penguncian semula, bukan dikekalkan.
+  Ujian ini gagal jika ``_kunci_fail`` kembali kepada ``/inheritance:r``
+  sahaja tanpa ``/reset``.
 """
 from __future__ import annotations
 
@@ -90,6 +94,45 @@ def test_fail_sedia_ada_dikunci_semula_acl(monkeypatch, tmp_path):
 
     selepas = _icacls(laluan)
     assert "(I)" not in selepas, f"fail sedia ada TIDAK dikunci semula:\n{selepas}"
+    entri = _entri_acl(selepas)
+    assert len(entri) == 1, f"sepatutnya hanya satu ACE (pemilik):\n{selepas}"
+    assert os.environ["USERNAME"].lower() in entri[0].lower(), selepas
+
+
+@pytest.mark.skipif(not WINDOWS, reason="icacls hanya tersedia pada Windows")
+def test_kunci_semula_membuang_ace_asing(monkeypatch, tmp_path):
+    """B1: ACE eksplisit ``Everyone`` pada fail token mesti dibuang.
+
+    Senario sebenar: ``data/sesi.token`` disalin/dipulihkan daripada backup
+    dengan ACE eksplisit yang lebih longgar. Mengunci semula mesti MENGGANTI
+    DACL, bukan menambah baiknya sedikit.
+
+    Mutasi: pulangkan ``_kunci_fail`` kepada ``/inheritance:r /grant:r`` sahaja
+    (tanpa ``/reset``) -> ACE Everyone kekal -> ujian ini GAGAL.
+    """
+    monkeypatch.delenv("TUAH_AUTH_TOKEN", raising=False)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    laluan = tmp_path / "sesi.token"
+    laluan.write_text(TOKEN_CONTOH + "\n", encoding="utf-8")
+
+    tambah = subprocess.run(
+        ["icacls", str(laluan), "/grant", "*S-1-1-0:(R)"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert tambah.returncode == 0, f"prasyarat gagal — tidak dapat menambah ACE: {tambah.stderr}"
+    sebelum = _icacls(laluan)
+    assert "everyone" in sebelum.lower(), f"prasyarat gagal — ACE Everyone tiada:\n{sebelum}"
+
+    auth.reset_untuk_ujian()
+    assert auth.token_semasa() == TOKEN_CONTOH
+
+    selepas = _icacls(laluan)
+    assert auth.sumber_ralat_kunci() == "", f"penguncian melaporkan ralat:\n{selepas}"
+    assert "everyone" not in selepas.lower(), f"ACE Everyone TIDAK dibuang:\n{selepas}"
+    assert "s-1-1-0" not in selepas.lower(), f"SID Everyone masih ada:\n{selepas}"
     entri = _entri_acl(selepas)
     assert len(entri) == 1, f"sepatutnya hanya satu ACE (pemilik):\n{selepas}"
     assert os.environ["USERNAME"].lower() in entri[0].lower(), selepas
