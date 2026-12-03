@@ -23,13 +23,23 @@
       .replace(/'/g, "&#39;");
 
   async function api(laluan, pilihan) {
-    const opt = Object.assign({ headers: { "Content-Type": "application/json" } }, pilihan || {});
-    const resp = await fetch(laluan, opt);
+    const kfg = window.TuahKonfig;
+    if (!kfg) throw new Error("Konfigurasi sambungan tidak dimuatkan.");
+    const opt = Object.assign({}, pilihan || {});
+    opt.headers = kfg.tajuk(Object.assign({ "Content-Type": "application/json" }, opt.headers || {}));
+    const resp = await fetch(kfg.url(laluan), opt);
     let data = null;
     try {
       data = await resp.json();
     } catch (e) {
       data = null;
+    }
+    if (resp.status === 401) {
+      bukaGerbang("Token tidak sah atau sudah luput. Masukkan token semasa.");
+      const ralat = new Error("Token TUAH tidak sah.");
+      ralat.status = 401;
+      ralat.data = data;
+      throw ralat;
     }
     if (!resp.ok) {
       const mesej = (data && (data.detail || data.mesej)) || `Ralat ${resp.status}`;
@@ -181,12 +191,180 @@
     kemasKeadaan();
   }
 
-  // ---------------------------------------------------------------- WS
-  function sambungWS() {
-    const protokol = location.protocol === "https:" ? "wss:" : "ws:";
+  // ------------------------------------------------------------- gerbang
+  let gerbangDipasang = false;
+
+  function bukaGerbang(mesej) {
+    const kotak = document.getElementById("sambungan");
+    if (!kotak) return;
+    kotak.hidden = false;
+    const ralat = document.getElementById("sambungan-ralat");
+    if (ralat && mesej) ralat.textContent = mesej;
+    const alas = document.getElementById("medan-alas");
+    const token = document.getElementById("medan-token");
+    if (alas && !alas.value) alas.value = window.TuahKonfig.alas;
+    if (token && !token.value) token.value = window.TuahKonfig.token;
+    const batal = document.getElementById("butang-batal");
+    if (batal) batal.hidden = !window.TuahKonfig.adaToken;
+    const bekas = document.getElementById("pandangan");
+    if (bekas && !window.TuahKonfig.adaToken) {
+      bekas.innerHTML = '<div class="panel"><div class="panel-isi"><div class="notis">' +
+        "<strong>Sambungan diperlukan.</strong><br>Masukkan token sambungan TUAH untuk memulakan sesi.</div></div></div>";
+    }
+    setTimeout(() => { if (token) token.focus(); }, 30);
+  }
+
+  function tutupGerbang() {
+    const kotak = document.getElementById("sambungan");
+    if (kotak) kotak.hidden = true;
+  }
+
+  async function ujiSambungan(alas, token) {
+    const asas = window.TuahKonfig.normalisasiAlas(alas);
+    const resp = await fetch((asas || "") + "/api/kesihatan", {
+      headers: { Authorization: "Bearer " + token },
+    });
+    if (resp.status === 401) {
+      const e = new Error("Token tidak sah.");
+      e.status = 401;
+      throw e;
+    }
+    if (!resp.ok) {
+      const e = new Error("Pelayan memulangkan ralat " + resp.status + ".");
+      e.status = resp.status;
+      throw e;
+    }
+    return resp.json();
+  }
+
+  function pasangGerbang() {
+    if (gerbangDipasang) return;
+    const borang = document.getElementById("borang-sambungan");
+    if (!borang) return;
+    gerbangDipasang = true;
+
+    const buka = document.getElementById("buka-sambungan");
+    if (buka) {
+      buka.addEventListener("click", () => {
+        document.getElementById("sambungan-ralat").textContent = "";
+        bukaGerbang("");
+      });
+    }
+    const batal = document.getElementById("butang-batal");
+    if (batal) batal.addEventListener("click", tutupGerbang);
+
+    borang.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const alas = document.getElementById("medan-alas").value;
+      const token = document.getElementById("medan-token").value.trim();
+      const ralat = document.getElementById("sambungan-ralat");
+      const butang = document.getElementById("butang-sambung");
+      ralat.textContent = "";
+      if (!window.TuahKonfig.tokenSah(token)) {
+        ralat.textContent = `Token terlalu pendek — minimum ${window.TuahKonfig.PANJANG_MIN} aksara.`;
+        return;
+      }
+      butang.disabled = true;
+      butang.textContent = "Menyambung…";
+      try {
+        await ujiSambungan(alas, token);
+        window.TuahKonfig.simpan(alas, token);
+        butang.textContent = "Bersambung — memuat semula…";
+        location.reload();
+        return;
+      } catch (e) {
+        ralat.textContent = e.status === 401
+          ? "Token tidak sah. Semak token pada konsol pelayan (TUAH_CETAK_TOKEN=1)."
+          : "Pelayan tidak dapat dihubungi. Semak alamat pelayan dan pastikan ia berjalan.";
+      } finally {
+        butang.disabled = false;
+        butang.textContent = "Sambung";
+      }
+    });
+  }
+
+  // Selepas dua kegagalan WebSocket, TUAH beralih ke tinjauan berkala (/api/keadaan).
+  // Ini perlu pada hos yang tidak menyokong WebSocket (contoh: Vercel Functions).
+  // Tanpa ini, antara muka terkunci pada gerbang "sambungan gagal" walaupun API
+  // biasa berfungsi sepenuhnya.
+  const CUBAAN_SEBELUM_TINJAU = 2;
+  const JARAK_TINJAU_MS = 5000;
+  let wsDihentikan = false;
+  let tinjauTimer = null;
+
+  function hentikanSambungWS(mesej) {
+    wsDihentikan = true;
+    bersambung = false;
+    if (tinjauTimer) {
+      clearInterval(tinjauTimer);
+      tinjauTimer = null;
+    }
+    kemasKeadaan();
     try {
-      ws = new WebSocket(`${protokol}//${location.host}/ws/keadaan`);
+      if (ws) ws.close();
     } catch (e) {
+      /* diabaikan */
+    }
+    ws = null;
+    bukaGerbang(mesej);
+    toast(mesej, true);
+  }
+
+  function mulaTinjau() {
+    if (tinjauTimer) return;
+    const kitar = async () => {
+      try {
+        const s = await get("/api/keadaan");
+        if (s && s.keadaan) keadaanPelayan = s.keadaan;
+        cubaan = 0;
+        bersambung = true;
+        kemasKeadaan();
+      } catch (e) {
+        bersambung = false;
+        kemasKeadaan();
+        if (e && (e.status === 401 || e.status === 403)) {
+          hentikanSambungWS(
+            "Sesi masa nyata ditolak oleh pelayan (" + e.status + "). " +
+            "Masukkan token sambungan yang sah untuk menyambung semula."
+          );
+        }
+      }
+    };
+    kitar();
+    tinjauTimer = setInterval(kitar, JARAK_TINJAU_MS);
+  }
+
+  async function sambungWS() {
+    if (wsDihentikan) return;
+    if (!window.TuahKonfig || !window.TuahKonfig.adaToken) return;
+    let tiket = "";
+    try {
+      // Token jangka panjang TIDAK masuk URL: tukar kepada tiket sekali guna.
+      tiket = (await get("/api/ws-tiket")).tiket;
+    } catch (e) {
+      // 401/403 = kelayakan ditolak. Cuba semula tidak akan membantu dan
+      // hanya menghasilkan gelung tanpa henti; tunjuk gerbang sambungan.
+      if (e.status === 401 || e.status === 403) {
+        hentikanSambungWS(
+          "Sesi masa nyata ditolak oleh pelayan (" + e.status + "). " +
+          "Masukkan token sambungan yang sah untuk menyambung semula."
+        );
+        return;
+      }
+      jadualSemulaWS();
+      return;
+    }
+    if (wsDihentikan) return;
+    // Tiket dihantar sebagai subprotokol (header handshake), bukan dalam URL:
+    // header tidak masuk log akses uvicorn, URL masuk. Pelayan memilih
+    // "tuah.v1" dan membaca "tuah.tiket.<tiket>" daripada senarai yang sama.
+    const protokol = ["tuah.v1"];
+    if (tiket) protokol.push("tuah.tiket." + tiket);
+    const alamat = window.TuahKonfig.wsUrl("/ws/keadaan");
+    try {
+      ws = new WebSocket(alamat, protokol);
+    } catch (e) {
+      jadualSemulaWS();
       return;
     }
     ws.onopen = () => {
@@ -206,15 +384,36 @@
         kemasKeadaan();
       }
     };
-    ws.onclose = () => {
-      bersambung = false;
-      kemasKeadaan();
-      cubaan = Math.min(cubaan + 1, 6);
-      setTimeout(sambungWS, Math.min(1000 * Math.pow(1.7, cubaan), 15000));
+    ws.onclose = (ev) => {
+      ws = null;
+      // 4401 = tiket tidak sah/luput, 1008 = pelanggaran dasar. Kedua-duanya
+      // keputusan pelayan, bukan gangguan rangkaian: berhenti, jangan ulang.
+      if (ev && (ev.code === 4401 || ev.code === 1008)) {
+        hentikanSambungWS(
+          "Sesi masa nyata ditolak oleh pelayan (kod " + ev.code + "). " +
+          "Muat semula halaman dan masukkan token semula."
+        );
+        return;
+      }
+      jadualSemulaWS();
     };
     ws.onerror = () => {
       try { ws.close(); } catch (e) { /* diabaikan */ }
     };
+  }
+
+  function jadualSemulaWS() {
+    bersambung = false;
+    kemasKeadaan();
+    if (wsDihentikan) return;
+    if (cubaan >= CUBAAN_SEBELUM_TINJAU) {
+      // Hos ini tidak menyokong WebSocket (atau WS disekat rangkaian).
+      // Jangan kunci antara muka: teruskan dengan tinjauan berkala.
+      mulaTinjau();
+      return;
+    }
+    cubaan += 1;
+    setTimeout(sambungWS, Math.min(1000 * Math.pow(1.7, cubaan), 15000));
   }
 
   // ---------------------------------------------------------------- jam
@@ -247,6 +446,18 @@
   async function mula() {
     mulaJam();
     pasangKawalan();
+    pasangGerbang();
+    if (!window.TuahKonfig) {
+      document.getElementById("pandangan").innerHTML = '<div class="panel"><div class="panel-isi">' +
+        '<div class="notis bahaya"><strong>Konfigurasi tidak dimuatkan.</strong><br>' +
+        "js/config.js tiada atau gagal dimuatkan. Muat semula halaman ini.</div></div></div>";
+      return;
+    }
+    window.TuahKonfig.ambilDariUrl();
+    if (!window.TuahKonfig.adaToken) {
+      bukaGerbang("Masukkan token sambungan TUAH untuk memulakan sesi.");
+      return;
+    }
     if (window.Suara) {
       window.Suara.onKeadaan = (k) => {
         setSuara(k);
@@ -257,9 +468,10 @@
     try {
       identiti = await get("/api/identiti");
     } catch (e) {
+      if (e.status === 401) return; // bukaGerbang() sudah dipanggil oleh api()
       document.getElementById("pandangan").innerHTML = `<div class="panel"><div class="panel-isi">
         <div class="notis bahaya"><strong>Pelayan tidak dapat dihubungi.</strong><br>
-        Jalankan <code>uvicorn backend.main:app</code> kemudian muat semula halaman ini.</div></div></div>`;
+        Semak alamat pelayan melalui butang “Sambungan”, kemudian muat semula halaman ini.</div></div></div>`;
       return;
     }
     identiti.modul.forEach((m) => MODUL.add(m.id));
@@ -276,6 +488,7 @@
   // Kegagalan senyap tidak dibenarkan: sebarang promise yang tidak dikendalikan
   // mesti kelihatan kepada Tuan, bukan hilang dalam konsol.
   window.addEventListener("unhandledrejection", (ev) => {
+    if (ev.reason && ev.reason.status === 401) return; // gerbang sudah dipaparkan
     const sebab = ev.reason && ev.reason.message ? ev.reason.message : String(ev.reason);
     console.error("TUAH: promise tidak dikendalikan:", ev.reason);
     toast("Ralat antara muka: " + sebab, true);

@@ -39,12 +39,37 @@ melaporkan modul berkenaan sebagai belum disambung.
 
 ## 2. Had keselamatan (baca sebelum mendedahkan kepada rangkaian)
 
-1. **Tiada pengesahan pengguna.** Tiada log masuk, tiada sesi, tiada token. Sesiapa yang boleh
-   mencapai port 8765 boleh membaca dan mengubah data. Jalankan dengan `--host 127.0.0.1` sahaja.
-   Jangan dedahkan melalui `0.0.0.0`, terowong atau proksi songsang tanpa menambah pengesahan
-   (contoh: OAuth, token bearer, atau pengesahan HTTP di peringkat proksi).
-2. **Tiada CSRF protection.** Aplikasi menganggap asal yang sama. Selepas pengesahan ditambah,
-   ia perlu juga.
+1. **Token sambungan (bukan pengguna berbilang).** API `/api/*` dan skema
+   `/openapi.json` memerlukan
+   `Authorization: Bearer <token>`. Token datang daripada `TUAH_AUTH_TOKEN`, atau dijana sekali
+   dalam `data/sesi.token` (dikunci kepada pengguna OS semasa, diabaikan git). Ini menghalang
+   capaian tanpa kebenaran, tetapi ia **satu rahsia kongsi**, bukan akaun pengguna: tiada peranan,
+   tiada penyahaktifan individu, dan sesiapa yang memegang token mempunyai akses penuh.
+   `start_tuah_lan.bat` **tidak** mencetak token dan **tidak** mengikat `0.0.0.0`.
+   Ia mendengar pada IP Tailscale (disulitkan WireGuard) jika dikesan; jika tiada,
+   ia kekal pada `127.0.0.1` dan memberitahu bahawa LAN/WiFi tidak dibenarkan tanpa
+   TLS. Papar token secara sedar dengan
+   `.venv\Scripts\python.exe -m backend.auth --tunjuk`, kemudian masukkan melalui
+   gerbang sambungan di pelayar. Jangan dedahkan melalui `0.0.0.0`, terowong atau
+   proksi songsang tanpa TLS + pengesahan tambahan.
+1a. **WebSocket menggunakan tiket sekali guna melalui subprotokol.** `GET /api/ws-tiket`
+   menukar token kepada tiket (<= 60 saat, sekali guna). Klien menghantar tiket dalam
+   senarai `Sec-WebSocket-Protocol` sebagai `tuah.tiket.<tiket>`; pelayan memilih
+   `tuah.v1` dan menebus tiket itu. Header handshake tidak muncul dalam log akses
+   uvicorn, jadi tiket **tidak** direkod. Fallback `?tiket=` masih disokong untuk
+   `curl`/ujian, tetapi URL itu **akan** muncul dalam log akses — sebab itu arahan
+   mula yang disyorkan (`start_tuah.bat`, `start_tuah_lan.bat`, README) menggunakan
+   `--no-access-log`. Token jangka panjang tidak pernah masuk URL.
+1b. **Skema OpenAPI dilindungi, ReDoc dimatikan.** `/openapi.json` memerlukan token yang sama
+   seperti `/api/*`; `/redoc` tiada langsung. `/api/dokumen` (cangkerang Swagger UI) masih boleh
+   dibuka tanpa token tetapi tidak dapat memuatkan skema tanpanya — halaman itu tiada data aplikasi.
+   Ini penting kerana pelayan boleh didengar pada IP Tailscale, bukan loopback sahaja.
+1c. **Gelung sambung semula WebSocket terhad.** Klien berhenti serta-merta pada 401/403 (tiket)
+   dan kod tutup 4401/1008, lalu memaparkan gerbang sambungan; cubaan rangkaian lain dihadkan
+   kepada 6 kali sebelum berhenti dengan mesej jelas. Tiada gelung tanpa had.
+2. **Tiada CSRF protection (header bearer mengurangkan risiko).** Kerana kelayakan dihantar
+   sebagai header `Authorization` dan bukan kuki, pelayar tidak menambahnya secara automatik pada
+   permintaan rentas asal. Jika sesi kuki ditambah kemudian, CSRF mesti ditangani.
 3. **Tiada had kadar.** Permintaan berturut-turut akan dihadkan oleh model/pelayar, bukan oleh TUAH.
 4. **Perkenan ialah kawalan aplikasi, bukan kriptografi.** Ia menghalang kemalangan dan
    menggalakkan semakan, bukan penyerang yang mempunyai akses ke pangkalan data.

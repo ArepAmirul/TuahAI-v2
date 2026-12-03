@@ -7,6 +7,10 @@
 <meta name="description" content="TUAH AI — warisan Melayu bertemu kecerdasan buatan. Balai Utama, Amanah, Khazanah, Benteng dan Taklimat Wawasan dalam satu sistem.">
 <meta name="theme-color" content="#080B09">
 <meta name="color-scheme" content="dark">
+<!-- Token sambungan dibaca sekali daripada ?token=/#token= oleh config.js dan
+     segera dibuang dari bar alamat. no-referrer memastikan token tidak bocor
+     melalui header Referer ke asal luar (contoh: fon Google). -->
+<meta name="referrer" content="no-referrer">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="assets/ikon-180.png">
@@ -75,8 +79,10 @@
   <form class="sambungan-kotak" id="borang-sambungan" novalidate>
     <h2 id="sambungan-tajuk">Sambungan ke TUAH</h2>
     <p class="sambungan-nota">
-      Masukkan alamat pelayan TUAH dan token yang dicetak pada konsol pelayan
-      semasa ia dimulakan. Nilai ini disimpan pada peranti ini sahaja.
+      Masukkan alamat pelayan TUAH dan token sambungan. Token dipaparkan oleh
+      <code>start_tuah_lan.bat</code>, atau jalankan pelayan dengan
+      <code>TUAH_CETAK_TOKEN=1</code> untuk melihatnya sekali. Nilai ini
+      disimpan pada peranti ini sahaja.
     </p>
 
     <div class="medan">

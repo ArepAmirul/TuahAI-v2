@@ -10,6 +10,7 @@ import json
 import os
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 
 class ApiRalat(Exception):
@@ -19,6 +20,23 @@ class ApiRalat(Exception):
         self.kod = kod
 
 
+def token_sambungan() -> str:
+    """Token TUAH untuk header Authorization: TUAH_AUTH_TOKEN -> data/sesi.token.
+
+    UTUSAN berjalan pada mesin yang sama secara lalai, jadi ia boleh membaca
+    fail token yang dikunci. Jika UTUSAN dipindahkan ke hos lain, tetapkan
+    TUAH_AUTH_TOKEN secara eksplisit dalam persekitarannya.
+    """
+    nilai = os.environ.get("TUAH_AUTH_TOKEN", "").strip()
+    if nilai:
+        return nilai
+    data = Path(os.environ.get("TUAH_DATA_DIR") or (Path(__file__).resolve().parent.parent / "data"))
+    try:
+        return (data / "sesi.token").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 class KlienTuah:
     def __init__(self, asas: str | None = None, timeout: float = 95.0):
         self.asas = (asas or os.environ.get("TUAH_API_BASE_URL", "http://127.0.0.1:8765")).rstrip("/")
@@ -26,11 +44,22 @@ class KlienTuah:
 
     # ------------------------------------------------------------- teras
     def _panggil(self, laluan: str, kaedah: str = "GET", muatan: dict | None = None) -> object:
+        token = token_sambungan()
+        if not token:
+            raise ApiRalat(
+                "Token sambungan TUAH tiada: tetapkan TUAH_AUTH_TOKEN atau pastikan "
+                "data/sesi.token wujud pada hos ini.",
+                kod=401,
+            )
         data = json.dumps(muatan).encode("utf-8") if muatan is not None else None
         req = urllib.request.Request(
             self.asas + laluan,
             data=data,
-            headers={"Content-Type": "application/json", "User-Agent": "TUAH-UTUSAN/1"},
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "TUAH-UTUSAN/1",
+                "Authorization": f"Bearer {token}",
+            },
             method=kaedah,
         )
         try:
