@@ -50,6 +50,17 @@ if defined ADA_KUNCI (
   echo   Tetapkan TUAH_LLM_API_KEY=... dalam .env
 )
 
+echo [3b/5] Memeriksa token sambungan...
+"%PY%" -m backend.auth --semak 2>nul
+if errorlevel 1 (
+  echo   GAGAL: token sambungan tidak sah atau tidak boleh dijana.
+  echo   Tetapkan TUAH_AUTH_TOKEN ^(>= 24 aksara^) dalam .env, atau padam data\sesi.token.
+  pause
+  exit /b 1
+)
+echo   Token sah. Papar bila perlu ^(untuk gerbang pelayar^):
+echo     .venv\Scripts\python.exe -m backend.auth --tunjuk
+
 echo [4/5] Memeriksa port %PORT%...
 set "PID_LAMA="
 for /f "tokens=5" %%P in ('netstat -ano ^| findstr /r /c:":%PORT% .*LISTENING"') do set "PID_LAMA=%%P"

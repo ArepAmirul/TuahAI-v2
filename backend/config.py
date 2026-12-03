@@ -6,6 +6,7 @@ tidak mengandaikan lokasi cakera atau zon waktu.
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,7 +30,14 @@ def _muat_env(laluan: Path) -> None:
 
 _muat_env(ROOT / ".env")
 
-DATA_DIR = Path(os.environ.get("TUAH_DATA_DIR", ROOT / "data"))
+# Vercel: sistem fail fungsi adalah BACA-SAHaja kecuali /tmp, dan setiap
+# contoh fungsi mempunyai /tmp tersendiri (tidak dikongsi, hilang selepas
+# contoh dimatikan). Tanpa ini, `store.py` gagal mencipta direktori data semasa
+# import dan fungsi tidak dapat bermula. Tetapan tempatan tidak berubah kerana
+# VERCEL hanya wujud dalam persekitaran Vercel.
+_LALUAN_DATA_LALAI = Path(tempfile.gettempdir()) / "tuah" if os.environ.get("VERCEL") else ROOT / "data"
+
+DATA_DIR = Path(os.environ.get("TUAH_DATA_DIR", _LALUAN_DATA_LALAI))
 DB_PATH = Path(os.environ.get("TUAH_DB", DATA_DIR / "tuah.db"))
 
 # CORS lalai KOSONG: TIADA asal rentas disenangi. TUAH menyajikan kotak hadapan

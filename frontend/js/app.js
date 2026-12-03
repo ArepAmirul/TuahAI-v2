@@ -283,12 +283,22 @@
     });
   }
 
-  const CUBAAN_MAKS_WS = 6;
+  // Selepas dua kegagalan WebSocket, TUAH beralih ke tinjauan berkala (/api/keadaan).
+  // Ini perlu pada hos yang tidak menyokong WebSocket (contoh: Vercel Functions).
+  // Tanpa ini, antara muka terkunci pada gerbang "sambungan gagal" walaupun API
+  // biasa berfungsi sepenuhnya.
+  const CUBAAN_SEBELUM_TINJAU = 2;
+  const JARAK_TINJAU_MS = 5000;
   let wsDihentikan = false;
+  let tinjauTimer = null;
 
   function hentikanSambungWS(mesej) {
     wsDihentikan = true;
     bersambung = false;
+    if (tinjauTimer) {
+      clearInterval(tinjauTimer);
+      tinjauTimer = null;
+    }
     kemasKeadaan();
     try {
       if (ws) ws.close();
@@ -298,6 +308,30 @@
     ws = null;
     bukaGerbang(mesej);
     toast(mesej, true);
+  }
+
+  function mulaTinjau() {
+    if (tinjauTimer) return;
+    const kitar = async () => {
+      try {
+        const s = await get("/api/keadaan");
+        if (s && s.keadaan) keadaanPelayan = s.keadaan;
+        cubaan = 0;
+        bersambung = true;
+        kemasKeadaan();
+      } catch (e) {
+        bersambung = false;
+        kemasKeadaan();
+        if (e && (e.status === 401 || e.status === 403)) {
+          hentikanSambungWS(
+            "Sesi masa nyata ditolak oleh pelayan (" + e.status + "). " +
+            "Masukkan token sambungan yang sah untuk menyambung semula."
+          );
+        }
+      }
+    };
+    kitar();
+    tinjauTimer = setInterval(kitar, JARAK_TINJAU_MS);
   }
 
   async function sambungWS() {
@@ -372,11 +406,10 @@
     bersambung = false;
     kemasKeadaan();
     if (wsDihentikan) return;
-    if (cubaan >= CUBAAN_MAKS_WS) {
-      hentikanSambungWS(
-        "Sambungan masa nyata gagal selepas " + CUBAAN_MAKS_WS +
-        " cubaan. Semak pelayan, kemudian muat semula halaman."
-      );
+    if (cubaan >= CUBAAN_SEBELUM_TINJAU) {
+      // Hos ini tidak menyokong WebSocket (atau WS disekat rangkaian).
+      // Jangan kunci antara muka: teruskan dengan tinjauan berkala.
+      mulaTinjau();
       return;
     }
     cubaan += 1;

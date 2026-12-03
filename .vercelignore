@@ -1,0 +1,21 @@
+# Fail yang tidak dihantar ke Vercel (CLI) atau ke pembina.
+# Fungsi Python dibundel melalui app.py; senarai ini menghalang data peribadi,
+# venv tempatan dan aset dokumen daripada masuk ke awan.
+.venv/
+data/
+backups/
+docs/
+presentation/
+tests/
+tools/
+gerak/
+utusan/
+.kilo/
+.vscode/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.log
+*.bat
+.env
+.env.*
