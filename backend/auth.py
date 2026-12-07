@@ -2,9 +2,10 @@
 
 Prinsip modul ini:
 
-* **Fail-closed.** Token yang lemah (kurang 24 aksara) membaling ``RuntimeError``
-  semasa pelayan bermula, bukan 401 kemudian. Pelayan tidak boleh hidup dengan
-  token yang boleh diteka.
+* **Fail-closed.** Token yang lemah (kurang 32 aksara, kurang 12 aksara unik,
+  atau tiada campuran kelas aksara) membaling ``RuntimeError`` semasa pelayan
+  bermula, bukan 401 kemudian. Pelayan tidak boleh hidup dengan token yang
+  boleh diteka.
 * **Rahsia tidak dicetak.** Tiada fungsi di sini mencetak atau menulis token ke
   log/audit. Hanya pemanggil yang memilih (``TUAH_CETAK_TOKEN=1``) boleh
   memaparkannya.
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import hmac
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -31,7 +33,16 @@ from pathlib import Path
 from . import config
 
 #: Panjang minimum token yang diterima. Di bawah ini = konfigurasi rosak.
-PANJANG_MIN_TOKEN = 24
+#: 32 aksara base64url ≈ 192 bit entropi; 24 aksara membenarkan token yang
+#: boleh diteka (audit 2026-12-04, P1-4).
+PANJANG_MIN_TOKEN = 32
+
+#: Bilangan aksara unik minimum — menolak "aaaa…" dan token berulang.
+MIN_AKSARA_UNIK = 12
+
+#: Heksadesimal panjang (contoh: keluaran `openssl rand -hex 32`) diterima
+#: walaupun ia hanya mengandungi dua kelas aksara.
+_HEKS_PANJANG = re.compile(r"^[0-9a-fA-F]{48,}$")
 
 #: Tiket WebSocket: lalai 30 saat, tidak pernah melebihi 60 saat.
 TTL_TIKET_LALAI = 30.0
@@ -50,16 +61,32 @@ def jana_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+def _kelas_aksara(nilai: str) -> int:
+    """Bilangan kelas aksara yang hadir: huruf kecil, besar, digit, simbol."""
+    return sum(
+        (
+            any(c.islower() for c in nilai),
+            any(c.isupper() for c in nilai),
+            any(c.isdigit() for c in nilai),
+            any(not c.isalnum() for c in nilai),
+        )
+    )
+
+
 def sahkan_token(nilai: str | None) -> str:
     """Kembalikan token yang sah atau baling ``RuntimeError`` (fail-closed).
 
     Token lemah dianggap konfigurasi rosak, bukan permintaan tidak dibenarkan:
     pelayan mesti berhenti, bukan terus hidup dengan pintu yang mudah diteka.
+
+    Tiga syarat, bukan satu: panjang (>= 32), kepelbagaian aksara (>= 12 unik)
+    dan campuran kelas aksara (>= 3, atau heksadesimal panjang). Semakan
+    panjang sahaja menerima ``"a" * 24`` sebagai "selamat" (audit 2026-12-04).
     """
     token = (nilai or "").strip()
     if not token:
         raise RuntimeError(
-            "Token TUAH tiada. Tetapkan TUAH_AUTH_TOKEN (>= 24 aksara) atau "
+            "Token TUAH tiada. Tetapkan TUAH_AUTH_TOKEN (>= 32 aksara) atau "
             "biarkan TUAH menjana data/sesi.token."
         )
     if len(token) < PANJANG_MIN_TOKEN:
@@ -67,6 +94,18 @@ def sahkan_token(nilai: str | None) -> str:
             f"Token TUAH terlalu pendek ({len(token)} aksara). Minimum "
             f"{PANJANG_MIN_TOKEN} aksara. Pelayan tidak akan bermula dengan "
             "token yang boleh diteka."
+        )
+    if len(set(token)) < MIN_AKSARA_UNIK:
+        raise RuntimeError(
+            f"Token TUAH hanya mempunyai {len(set(token))} aksara unik "
+            f"(minimum {MIN_AKSARA_UNIK}) — terlalu mudah diteka. "
+            'Jana yang baharu: python -c "import secrets;print(secrets.token_urlsafe(32))"'
+        )
+    if _kelas_aksara(token) < 3 and not _HEKS_PANJANG.match(token):
+        raise RuntimeError(
+            "Token TUAH mesti mengandungi sekurang-kurangnya tiga kelas aksara "
+            "(huruf kecil, huruf besar, digit, simbol) atau heksadesimal >= 48 "
+            'aksara. Jana: python -c "import secrets;print(secrets.token_urlsafe(32))"'
         )
     return token
 

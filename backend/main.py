@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as RalatHTTP
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from . import auth, briefing, chat, gerak, ibadah, personality, policy, store
+from . import auth, briefing, chat, gerak, ibadah, kadar, personality, policy, store
 from .config import (
     FRONTEND_DIR,
     IDENTITI_BUDAYA,
@@ -52,6 +52,16 @@ async def _hayat(_app: FastAPI):
     sedar; laluan fail token (bukan token) dipaparkan supaya Tuan tahu di mana
     ia disimpan.
     """
+    # Vercel: setiap contoh fungsi mempunyai sistem fail sendiri, jadi token yang
+    # dijana automatik akan berbeza pada setiap contoh dan sesi akan 401 secara
+    # rawak. Tolak untuk bermula daripada melahirkan sistem yang tidak boleh
+    # digunakan (audit 2026-12-04, P2-10).
+    if os.environ.get("VERCEL") and not os.environ.get("TUAH_AUTH_TOKEN", "").strip():
+        raise RuntimeError(
+            "Vercel memerlukan TUAH_AUTH_TOKEN dalam pemboleh ubah persekitaran. "
+            "Tanpanya setiap contoh fungsi menjana token berbeza dan tiada sesi "
+            "yang boleh bertahan. Tetapkan: vercel env add TUAH_AUTH_TOKEN production"
+        )
     auth.token_semasa()
     garis = "=" * 64
     print(garis)
@@ -67,14 +77,34 @@ async def _hayat(_app: FastAPI):
     if ralat_kunci:
         print(f"  AMARAN: {ralat_kunci}")
     print(garis)
-    yield
+    # Retention dijalankan sekali semasa mula: jadual Warkah tidak membesar
+    # tanpa had, dan WAL dimampatkan supaya alat luar nampak data terkini.
+    try:
+        dipadam = store.pangkas_warkah()
+        if dipadam:
+            print(f"  Warkah lama dipangkas: {dipadam} mesej (had 5000).")
+        store.checkpoint("PASSIVE")
+    except Exception as exc:  # noqa: BLE001 - penyelenggaraan tidak boleh menghalang mula
+        print(f"  AMARAN: penyelenggaraan DB gagal ({type(exc).__name__}).")
+    try:
+        yield
+    finally:
+        # Tulis WAL ke fail .db semasa berhenti (bukan pada setiap permintaan).
+        try:
+            store.checkpoint("TRUNCATE")
+        except Exception:  # noqa: BLE001
+            pass
 
 
+
+#: Swagger dimatikan pada Vercel (permukaan awam tanpa nilai operasi), kekal
+#: dihidupkan secara tempatan untuk Tuan menyemak laluan.
+_DOKUMEN = None if os.environ.get("VERCEL") else "/api/dokumen"
 
 app = FastAPI(
     title=NAMA_SISTEM,
     version=VERSI,
-    docs_url="/api/dokumen",
+    docs_url=_DOKUMEN,
     # ReDoc dimatikan: ia laluan awam tambahan tanpa nilai operasi.
     redoc_url=None,
     lifespan=_hayat,
@@ -88,6 +118,10 @@ class TokenTengah(BaseHTTPMiddleware):
     respons 401 keluar tanpa header CORS dan pelayar melaporkannya sebagai
     ralat rangkaian — Tuan melihat "pelayan tidak dapat dihubungi" padahal
     masalahnya token, bukan rangkaian.
+
+    Kegagalan auth **diaudit** dan **dihadkan kadarnya**: tanpa itu tiada
+    forensik dan tiada halangan untuk tekaan token tanpa had (audit
+    2026-12-04, P1-3).
     """
 
     # Verdict: /api/dokumen SELAMAT dikecualikan kerana ia hanya cangkerang HTML
@@ -103,6 +137,23 @@ class TokenTengah(BaseHTTPMiddleware):
         if request.method == "OPTIONS" or not dilindungi or laluan in self.LALUAN_AWAM:
             return await call_next(request)
         if not auth.sama(auth.dari_header(request.headers.get("authorization"))):
+            ip = request.client.host if request and request.client else "tidak_dikenali"
+            try:
+                store.catat("auth.gagal", f"{ip} {request.method} {laluan}"[:200], "401")
+            except Exception:  # noqa: BLE001 - kegagalan DB tidak boleh menukar 401 kepada 500
+                pass
+            if not kadar.AUTH_GAGAL.ambil(ip):
+                return JSONResponse(
+                    status_code=429,
+                    content={
+                        "detail": "Terlalu banyak cubaan pengesahan. Cuba semula sebentar lagi.",
+                        "jenis": "had_kadar",
+                    },
+                    headers={
+                        "WWW-Authenticate": 'Bearer realm="TUAH"',
+                        "Retry-After": "60",
+                    },
+                )
             return JSONResponse(
                 status_code=401,
                 content={"detail": "Token TUAH diperlukan atau tidak sah.", "jenis": "tiada_token"},
@@ -111,6 +162,82 @@ class TokenTengah(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+class HadBadan(BaseHTTPMiddleware):
+    """Tolak badan permintaan yang terlalu besar sebelum ia dihurai.
+
+    Had polisi (``policy.HAD_MUATAN_BAIT`` = 64 KB) mengawal muatan tindakan;
+    ini had rangka kerja yang menahan JSON/PDF raksasa daripada sampai ke
+    penghurai.
+    """
+
+    HAD_BAIT = 256 * 1024
+
+    async def dispatch(self, request: Request, call_next):
+        if request.method in ("POST", "PUT", "PATCH"):
+            mentah = request.headers.get("content-length")
+            if mentah:
+                try:
+                    panjang = int(mentah)
+                except ValueError:
+                    return JSONResponse(
+                        status_code=400, content={"detail": "Header Content-Length tidak sah."}
+                    )
+                if panjang > self.HAD_BAIT:
+                    return JSONResponse(
+                        status_code=413,
+                        content={
+                            "detail": f"Badan permintaan melebihi {self.HAD_BAIT // 1024} KB.",
+                            "jenis": "terlalu_besar",
+                        },
+                    )
+        return await call_next(request)
+
+
+#: CSP ketat. Hash skrip inline pendaftaran service worker dalam index.html:
+#: ``sha256-RTdtYl67fXAgRTvex9mXMkUMcLe/PDCw6gz9SOVj0as=``. Jika skrip itu
+#: berubah, hash mesti dikemas kini — ada ujian yang mengesannya.
+#:
+#: ``connect-src`` sengaja membenarkan http/https/ws: gerbang "Sambungan"
+#: menyokong alamat pelayan lain (contoh UI pada Vercel, API pada hos sendiri).
+#: Perlindungan utama di sini ialah ``script-src``: tanpa skrip yang boleh
+#: berjalan, tiada apa yang boleh mengeksfiltrasi data.
+_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'sha256-RTdtYl67fXAgRTvex9mXMkUMcLe/PDCw6gz9SOVj0as='; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com; "
+    "img-src 'self' data:; "
+    "connect-src 'self' ws: wss: http: https:; "
+    "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+)
+
+
+class KepalaKeselamatan(BaseHTTPMiddleware):
+    """Tambah header keselamatan pada setiap respons.
+
+    ``style-src`` memerlukan ``'unsafe-inline'`` kerana antara muka menggunakan
+    atribut ``style=``; ``script-src`` TIDAK membenarkan inline melainkan hash
+    tepat di atas, jadi XSS yang menyuntik ``<script>`` tetap disekat.
+    """
+
+    _TETAP = {
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "X-Frame-Options": "DENY",
+        "Permissions-Policy": "camera=(), geolocation=(self), microphone=(self)",
+    }
+
+    async def dispatch(self, request: Request, call_next):
+        resp = await call_next(request)
+        heads = resp.headers
+        for kunci, nilai in self._TETAP.items():
+            heads.setdefault(kunci, nilai)
+        heads.setdefault("Content-Security-Policy", _CSP)
+        return resp
+
+
+app.add_middleware(HadBadan)
+app.add_middleware(KepalaKeselamatan)
 app.add_middleware(TokenTengah)
 
 if CORS_ORIGINS:
@@ -158,6 +285,21 @@ def _label_modul() -> list[dict]:
     ]
 
 
+#: Medan yang tidak boleh disalin mentah ke jadual audit (nota/isi peribadi).
+_MEDAN_SENSITIF = ("nota", "isi")
+
+
+def _butiran_audit(muatan: dict) -> str:
+    """Ringkasan muatan untuk audit: medan sensitif diganti dengan panjangnya."""
+    if not isinstance(muatan, dict):
+        return str(muatan)[:400]
+    ringkas = {
+        k: (f"[disunting: {len(str(v))} aksara]" if k in _MEDAN_SENSITIF else v)
+        for k, v in muatan.items()
+    }
+    return json.dumps(ringkas, ensure_ascii=False)[:400]
+
+
 async def _laksana(tindakan: str, muatan: dict, request: Request | None = None) -> dict:
     tahap = policy.polisi_untuk(tindakan)
     aktor = (request.client.host if request and request.client else "tempatan")
@@ -184,8 +326,9 @@ async def _laksana(tindakan: str, muatan: dict, request: Request | None = None) 
         await mesin.set(Keadaan.GANGGUAN, tindakan)
         raise HTTPException(status_code=500, detail="Kekangan dalaman semasa melaksanakan tindakan.") from exc
 
-    store.catat(tindakan, json.dumps(muatan, ensure_ascii=False)[:400], "ok")
-    store.checkpoint()
+    store.catat(tindakan, _butiran_audit(muatan), "ok")
+    # Tiada checkpoint di sini: fsync pada setiap permintaan memegang kunci DB dan
+    # melebarkan tetingkap pertindihan. WAL dimampatkan semasa mula/berhenti.
     return {"status": "selesai", "hasil": hasil, "pesanan": personality.frasa("amanah_selesai")}
 
 
@@ -248,7 +391,8 @@ async def perkenan(status: str | None = None) -> list[dict]:
 
 @app.get("/api/audit")
 async def audit(had: int = 100) -> list[dict]:
-    return store.senarai_audit(had)
+    """Rekod audit terkini. ``had`` dikepung supaya ``?had=-1`` bukan dump penuh."""
+    return store.senarai_audit(max(1, min(had, 500)))
 
 
 @app.get("/api/tetapan")
@@ -266,8 +410,23 @@ async def warkah() -> dict:
     return {"mesej": store.sejarah_warkah(50), "status": chat.status()}
 
 
+#: Had panggilan Warkah per alamat: setiap panggilan membayar token penyedia.
+def _had_kadar_warkah(request: Request) -> None:
+    ip = request.client.host if request and request.client else "tidak_dikenali"
+    if not kadar.WARKAH.ambil(ip):
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "mesej": "Terlalu banyak permintaan Warkah. Cuba semula sebentar lagi.",
+                "jenis": "had_kadar",
+            },
+            headers={"Retry-After": "60"},
+        )
+
+
 @app.post("/api/warkah")
-async def hantar_warkah(m: MesejWarkah) -> dict:
+async def hantar_warkah(m: MesejWarkah, request: Request) -> dict:
+    _had_kadar_warkah(request)
     try:
         async with mesin.semasa(Keadaan.MENIMBANG, "Warkah"):
             hasil = await asyncio.to_thread(chat.bincang, m.mesej)
@@ -338,8 +497,9 @@ async def _aliran_warkah(mesej: str):
 
 
 @app.post("/api/warkah/aliran")
-async def warkah_aliran(m: MesejWarkah) -> StreamingResponse:
+async def warkah_aliran(m: MesejWarkah, request: Request) -> StreamingResponse:
     """Warkah dalam mod aliran (SSE): cebisan dihantar sebaik model menghasilkannya."""
+    _had_kadar_warkah(request)
     return StreamingResponse(
         _aliran_warkah(m.mesej),
         media_type="text/event-stream",

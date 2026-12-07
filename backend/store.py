@@ -1,11 +1,17 @@
 """Lapisan penyimpanan SQLite untuk TUAH AI.
 
-Satu sambungan global dengan kunci (Hermes berjalan dalam satu proses async),
-skema dicipta secara idempotent ketika modul dimuatkan.
+Satu sambungan global dikongsi oleh gelung async DAN benang pekerja
+(``asyncio.to_thread`` untuk Warkah), jadi setiap akses disirikan dengan
+``threading.RLock``. Tanpa kunci itu, dua benang berkongsi keadaan transaksi
+yang sama: commit saling berselang, ``database table is locked`` muncul, dan
+tulisan hilang secara senyap (audit 2026-12-04, P1-1).
+
+Skema dicipta secara idempotent ketika modul dimuatkan.
 """
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from typing import Any, Iterable
@@ -18,6 +24,11 @@ _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
 _conn.row_factory = sqlite3.Row
 _conn.execute("PRAGMA journal_mode=WAL")
 _conn.execute("PRAGMA foreign_keys=ON")
+#: Tunggu (bukan gagal serta-merta) jika proses lain memegang kunci tulis.
+_conn.execute("PRAGMA busy_timeout=5000")
+
+#: Semua akses kepada sambungan dikongsi mesti melalui kunci ini.
+_kunci_db = threading.RLock()
 
 SKEMA = """
 CREATE TABLE IF NOT EXISTS tugasan (
@@ -69,6 +80,16 @@ CREATE TABLE IF NOT EXISTS audit (
     butiran TEXT NOT NULL DEFAULT '',
     hasil TEXT NOT NULL DEFAULT 'ok'
 );
+-- Audit tidak dipadam: "kosongkan" memindahkan baris ke sini supaya bukti kekal.
+CREATE TABLE IF NOT EXISTS audit_arkib (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asal_id INTEGER,
+    masa REAL NOT NULL,
+    tindakan TEXT NOT NULL,
+    butiran TEXT NOT NULL DEFAULT '',
+    hasil TEXT NOT NULL DEFAULT 'ok',
+    diarkib REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tetapan (
     kunci TEXT PRIMARY KEY,
     nilai TEXT NOT NULL
@@ -94,19 +115,29 @@ import json
 
 @contextmanager
 def _cursor():
-    cur = _conn.cursor()
-    try:
-        yield cur
-        _conn.commit()
-    except Exception:
-        _conn.rollback()
-        raise
-    finally:
-        cur.close()
+    """Kursor dengan transaksi berkomit, disirikan merentas benang.
+
+    RLock (bukan Lock): ``policy.audit.kosongkan`` memanggil ``_cursor`` dari
+    dalam operasi yang mungkin sudah memegang kunci, dan ``checkpoint`` boleh
+    dipanggil semasa operasi lain.
+    """
+    with _kunci_db:
+        cur = _conn.cursor()
+        try:
+            yield cur
+            _conn.commit()
+        except Exception:
+            _conn.rollback()
+            raise
+        finally:
+            cur.close()
 
 
 def now() -> float:
     return time.time()
+
+
+_MOD_CHECKPOINT = frozenset({"PASSIVE", "FULL", "RESTART", "TRUNCATE"})
 
 
 def checkpoint(mod: str = "PASSIVE") -> tuple:
@@ -115,7 +146,13 @@ def checkpoint(mod: str = "PASSIVE") -> tuple:
     Tanpa ini, data yang baru ditulis hanya berada dalam `tuah.db-wal`, dan alat
     luar (DB Browser, sambungan SQLite VS Code, salinan fail .db sahaja) nampak
     jadual kosong walaupun aplikasi memaparkan rekod.
+
+    JANGAN panggil ini pada setiap permintaan: ia melakukan fsync dan memegang
+    kunci DB, jadi ia melebarkan tetingkap pertindihan untuk benang lain.
+    Panggil pada penutupan pelayan atau dari tugas berkala.
     """
+    if mod not in _MOD_CHECKPOINT:
+        raise ValueError(f"Mod checkpoint tidak sah: {mod}")
     with _cursor() as cur:
         return tuple(cur.execute(f"PRAGMA wal_checkpoint({mod})").fetchone() or ())
 
@@ -270,9 +307,32 @@ def catat(tindakan: str, butiran: str = "", hasil: str = "ok") -> None:
 
 
 def senarai_audit(had: int = 200) -> list[dict]:
+    """Rekod audit terkini.
+
+    ``had`` dikepung di sini juga (bukan hanya di laluan API): ``LIMIT -1``
+    dalam SQLite bermaksud *tiada had*, jadi nilai negatif akan memulangkan
+    seluruh jadual.
+    """
+    had = max(0, min(int(had), 500))
     with _cursor() as cur:
         cur.execute("SELECT * FROM audit ORDER BY id DESC LIMIT ?", (had,))
         return [dict(r) for r in cur.fetchall()]
+
+
+def arkib_audit() -> int:
+    """Pindahkan semua rekod audit ke ``audit_arkib`` dan kosongkan jadual aktif.
+
+    Bukti tidak dimusnahkan: penghapusan kekal menyimpan salinan yang boleh
+    diaudit, dan operasi itu sendiri dicatat oleh pemanggil.
+    """
+    with _cursor() as cur:
+        cur.execute(
+            "INSERT INTO audit_arkib (asal_id, masa, tindakan, butiran, hasil, diarkib)"
+            " SELECT id, masa, tindakan, butiran, hasil, ? FROM audit ORDER BY id",
+            (now(),),
+        )
+        cur.execute("DELETE FROM audit")
+        return cur.rowcount
 
 
 # ---------------------------------------------------------------- tetapan
@@ -324,10 +384,22 @@ def simpan_mesej(peranan: str, isi: str) -> dict:
 
 
 def sejarah_warkah(had: int = 20) -> list[dict]:
+    had = max(0, min(int(had), 200))
     with _cursor() as cur:
         cur.execute("SELECT * FROM warkah ORDER BY id DESC LIMIT ?", (had,))
         rows = [dict(r) for r in cur.fetchall()]
     return list(reversed(rows))
+
+
+def pangkas_warkah(simpan: int = 5000) -> int:
+    """Kekalkan hanya ``simpan`` mesej terkini. Pulangkan bilangan dipadam."""
+    simpan = max(100, int(simpan))
+    with _cursor() as cur:
+        cur.execute(
+            "DELETE FROM warkah WHERE id <= (SELECT MAX(id) - ? FROM warkah)",
+            (simpan,),
+        )
+        return cur.rowcount
 
 
 def kosongkan_warkah() -> int:

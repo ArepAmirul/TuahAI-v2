@@ -1,6 +1,11 @@
+# Kebergantungan langsung (julat). Versi tepat yang diuji: requirements.lock.txt
+# Jana semula selepas menaik taraf:
+#   .venv\Scripts\python.exe -m pip freeze > requirements.lock.txt
 fastapi>=0.115
 uvicorn[standard]>=0.32
 pytest>=8.3
 httpx>=0.28
 psutil>=6.0
 pypdf>=5.0
+# Windows tiada pangkalan data IANA terbina dalam; zoneinfo memerlukannya.
+tzdata>=2024.1

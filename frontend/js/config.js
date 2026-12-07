@@ -95,6 +95,20 @@
     return h;
   }
 
+  /* Adakah alamat ini asal yang sama (atau hos yang sama, contoh Tailscale
+     http vs https)? Pautan jahat seperti ?alas=https://evil.example tidak boleh
+     mengarahkan gerbang menghantar token Tuan ke hos penyerang — alamat pelayan
+     lain masih boleh ditaip secara manual oleh Tuan sendiri. */
+  function asalSama(nilai) {
+    try {
+      var u = new URL(normalisasiAlas(nilai), location.href);
+      var a = new URL(location.href);
+      return u.origin === a.origin || u.host === a.host;
+    } catch (e) {
+      return false;
+    }
+  }
+
   /* Baca token/alamat daripada URL (pendaftaran sekali sahaja), kemudian
      buang daripada bar alamat supaya token tidak kekal dalam sejarah/agihan. */
   function ambilDariUrl() {
@@ -109,9 +123,12 @@
       if (hp.get("token")) dariHash = hp.get("token");
     }
 
+    // `alas` daripada URL hanya diterima jika ia hos yang sama.
+    var alasSelamat = alasQuery && asalSama(alasQuery) ? alasQuery : "";
+
     var calon = dariQuery || dariHash;
     if (tokenSah(calon)) {
-      simpan(alasQuery || state.alas, calon);
+      simpan(alasSelamat || state.alas, calon);
     }
 
     if (dariQuery || dariHash || alasQuery) {

@@ -54,7 +54,7 @@ echo [3b/5] Memeriksa token sambungan...
 "%PY%" -m backend.auth --semak 2>nul
 if errorlevel 1 (
   echo   GAGAL: token sambungan tidak sah atau tidak boleh dijana.
-  echo   Tetapkan TUAH_AUTH_TOKEN ^(>= 24 aksara^) dalam .env, atau padam data\sesi.token.
+  echo   Tetapkan TUAH_AUTH_TOKEN ^(>= 32 aksara, bercampur^) dalam .env, atau padam data\sesi.token.
   pause
   exit /b 1
 )

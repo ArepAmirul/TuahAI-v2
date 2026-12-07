@@ -70,12 +70,31 @@ melaporkan modul berkenaan sebagai belum disambung.
 2. **Tiada CSRF protection (header bearer mengurangkan risiko).** Kerana kelayakan dihantar
    sebagai header `Authorization` dan bukan kuki, pelayar tidak menambahnya secara automatik pada
    permintaan rentas asal. Jika sesi kuki ditambah kemudian, CSRF mesti ditangani.
-3. **Tiada had kadar.** Permintaan berturut-turut akan dihadkan oleh model/pelayar, bukan oleh TUAH.
+3. **Had kadar terhad kepada dua titik.** TUAH menghadkan kegagalan auth (10/minit/IP,
+   kemudian 429 + `Retry-After`) dan panggilan Warkah (12/minit/IP, kos model). Laluan
+   baca lain **tiada** had: itu masih tanggungjawab rangkaian (Tailscale/loopback), bukan
+   aplikasi. Baldi disimpan dalam memori proses — ia kosong semula selepas restart dan
+   tidak dikongsi antara proses/pekerja.
 4. **Perkenan ialah kawalan aplikasi, bukan kriptografi.** Ia menghalang kemalangan dan
    menggalakkan semakan, bukan penyerang yang mempunyai akses ke pangkalan data.
+4a. **Had input dikuatkuasakan dalam polisi, bukan laluan.** Setiap medan teks
+   (`tajuk` 200, `nota` 4000, `isi` 20000 aksara), muatan tindakan (64 KB), badan HTTP
+   (256 KB) dan `had` senarai (maksimum 500) ditolak sebelum disimpan. Tetapan hanya
+   menerima kunci yang dikenali dengan corak nilai (contoh `waktu_taklimat` `HH:MM`).
+   Ini menghalang satu nilai raksasa memutuskan Warkah secara kekal.
+4b. **Token mesti kuat, bukan sekadar panjang.** Minimum 32 aksara, >= 12 aksara unik
+   dan >= 3 kelas aksara (atau heksadesimal >= 48). Token lemah menghentikan pelayan
+   semasa mula (fail-closed).
+4c. **CSP ketat + header keselamatan.** `script-src 'self'` dengan hash skrip inline
+   pendaftaran service worker; `style-src` masih memerlukan `'unsafe-inline'` kerana
+   antara muka menggunakan atribut `style=`. Token masih dalam `localStorage` (had
+   klien statik tanpa sesi pelayan): CSP mengurangkan, bukan menghapuskan, risiko XSS.
 5. **Data tidak disulitkan di cakera.** SQLite dalam `data/tuah.db` boleh dibaca oleh sesiapa yang
    mempunyai capaian fail. Jangan simpan rahsia, kata laluan atau dokumen sensitif dalam Khazanah.
-6. **Audit boleh dipadam** (dengan perkenan). Ia tidak kalis-sunting.
+6. **Audit diarkib, bukan dimusnahkan — tetapi masih tidak kalis-sunting.**
+   `audit.kosongkan` (perlu perkenan) memindahkan baris ke jadual `audit_arkib`; tiada
+   API yang memadam arkib. Sesiapa yang mempunyai capaian fail ke `data/tuah.db` masih
+   boleh menyunting kedua-dua jadual: ini kawalan aplikasi, bukan rantaian hash.
 7. **Kunci API dibaca daripada persekitaran proses atau `tuah-ai/.env`**, bukan daripada fail repo.
    `.env` disenaraikan dalam `.gitignore`; jangan tulis kunci ke dalam `docs/`, nota Khazanah atau commit.
 8. **Webhook GERAK-01 boleh dicapai dari Internet.** Ia dikawal oleh satu token yang disimpan dalam

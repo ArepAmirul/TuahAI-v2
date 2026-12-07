@@ -22,7 +22,7 @@ os.environ["TUAH_DB"] = str(_tmp / "ujian.db")
 os.environ.pop("TUAH_LLM_API_KEY", None)
 os.environ.pop("DEEPSEEK_API_KEY", None)
 
-#: Token ujian yang sah (>= 24 aksara). Bukan rahsia: hanya wujud dalam proses ujian.
+#: Token ujian yang sah (>= 32 aksara, bercampur). Bukan rahsia: hanya dalam proses ujian.
 TOKEN_UJIAN = "token-ujian-tuah-0123456789-abcdef"
 os.environ["TUAH_AUTH_TOKEN"] = TOKEN_UJIAN
 os.environ.pop("TUAH_CETAK_TOKEN", None)
@@ -37,8 +37,8 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
-from backend import auth, store  # noqa: E402
-from backend.main import app  # noqa: E402
+from backend import auth, kadar, store
+from backend.main import app
 
 
 @pytest.fixture(autouse=True)
@@ -49,6 +49,18 @@ def _tiada_kunci_lalai(monkeypatch):
     monkeypatch.delenv("TUAH_CETAK_TOKEN", raising=False)
     # Tiket WS dan token cache tidak boleh bocor antara ujian.
     auth.reset_untuk_ujian()
+
+
+@pytest.fixture(autouse=True)
+def _reset_had_kadar():
+    """Baldi had kadar ialah keadaan global; setiap ujian mesti bermula kosong.
+
+    Tanpa ini, ujian yang menghantar banyak 401 (contoh: semakan setiap laluan)
+    akan melepasi had dan menerima 429 pada ujian seterusnya.
+    """
+    kadar.reset_semua()
+    yield
+    kadar.reset_semua()
 
 
 @pytest.fixture()

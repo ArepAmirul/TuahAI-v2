@@ -26,10 +26,31 @@ def test_jana_token_panjang_dan_unik():
 
 
 def test_sahkan_token_fail_closed():
-    assert auth.sahkan_token("x" * auth.PANJANG_MIN_TOKEN) == "x" * auth.PANJANG_MIN_TOKEN
+    """Sahkan hanya token yang panjang DAN pelbagai DAN bercampur kelas."""
+    kuat = auth.jana_token()
+    assert auth.sahkan_token(kuat) == kuat
+    assert auth.sahkan_token(f"  {kuat}  ") == kuat
     for lemah in ("", "   ", "pendek", "x" * (auth.PANJANG_MIN_TOKEN - 1), None):
         with pytest.raises(RuntimeError):
             auth.sahkan_token(lemah)
+
+
+def test_sahkan_token_menolak_entropi_rendah():
+    """Panjang sahaja bukan jaminan: token berulang dan kata biasa ditolak."""
+    for lemah in (
+        "a" * 40,                                  # aksara berulang
+        "abababababababababababababababababababab",  # dua aksara berulang
+        "kata-laluan-yang-sangat-biasa-untuk-semua",  # hanya huruf kecil + simbol
+        "PASSWORDPASSWORDPASSWORDPASSWORD1234",    # dua kelas sahaja
+    ):
+        with pytest.raises(RuntimeError):
+            auth.sahkan_token(lemah)
+
+
+def test_sahkan_token_menerima_heksadesimal_panjang():
+    """Keluaran `openssl rand -hex 32` hanya dua kelas tetapi masih kuat."""
+    heks = "0123456789abcdef" * 4
+    assert auth.sahkan_token(heks) == heks
 
 
 def test_sama_pemalar_masa_dan_kosong():

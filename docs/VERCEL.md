@@ -20,7 +20,7 @@ biasa. Vercel hanya memuatkan `app.py` di akar projek, yang menyambung semula
 
 | Nama | Wajib | Nota |
 | --- | --- | --- |
-| `TUAH_AUTH_TOKEN` | Ya | >= 24 aksara. Tanpanya pelayan gagal bermula (fail-closed). Jana: `python -c "import secrets;print(secrets.token_urlsafe(32))"` |
+| `TUAH_AUTH_TOKEN` | Ya | >= 32 aksara dengan campuran huruf besar/kecil + digit. Tanpanya pelayan gagal bermula (fail-closed). Jana: `python -c "import secrets;print(secrets.token_urlsafe(32))"` |
 | `TUAH_LLM_API_KEY` | Ya untuk Warkah | Kunci DeepSeek. Jangan masukkan ke dalam repo. |
 | `TUAH_LLM_BASE_URL` | Tidak | Lalai `https://api.deepseek.com/v1`. |
 | `TUAH_LLM_MODEL` | Tidak | Lalai `deepseek-chat`. |
