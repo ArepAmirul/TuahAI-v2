@@ -39,7 +39,7 @@ ia memeriksa venv, pakej, `.env` dan konflik port sebelum memulakan pelayan.
 
 | Perintah | Kegunaan |
 |---|---|
-| `pytest` | 36 ujian API (polisi, perkenan, taklimat, persona, GERAK, Warkah + kontrak antara muka) |
+| `pytest` | 244 ujian (polisi, perkenan, taklimat, persona, GERAK, Warkah, Ibadah, auth, ACL, ketahanan + kontrak antara muka) |
 | `start_tuah.bat` | Skrip mula: semak .venv, pakej, .env, konflik port, kemudian jalankan uvicorn |
 | `start_utusan.bat` / `stop_utusan.bat` | Bot Telegram UTUSAN: mula dan henti dengan fail kunci |
 | `.venv\Scripts\python.exe -m utusan.uji_langsung` | 13 semakan integrasi langsung UTUSAN → API TUAH |
@@ -58,6 +58,34 @@ ia memeriksa venv, pakej, `.env` dan konflik port sebelum memulakan pelayan.
 | `TUAH_N8N_TOKEN` | — | Token `x-tuah-token` (mesti sama dengan data table `TUAH_Gerak_Konfigurasi`) |
 | `TUAH_N8N_TIMEOUT` | `20` | Had masa permintaan ke n8n (saat) |
 | `TUAH_DATA_DIR` | `data/` | Direktori data |
+| `TUAH_AUTH` | `hidup` | `hidup` = gerbang token hidup (lalai). `mati` = **mod demo**: tiada token, tetapi pelayan hanya menerima sambungan dari mesin sendiri — lihat §1a |
+| `TUAH_AUTH_TOKEN` | dijana ke `data/sesi.token` | Token tetap (>= 32 aksara, >= 3 kelas aksara) jika mahu mengawalnya sendiri |
+| `TUAH_CORS_ORIGINS` | kosong | Senarai asal CORS dipisahkan koma. Kosong bermaksud tiada asal rentas dibenarkan |
+| `TUAH_TIKET_TTL` | `30` | Masa hidup tiket WebSocket sekali guna (maksimum 60 saat) |
+| `TUAH_CETAK_TOKEN` | `0` | `1` = cetak token ke konsol semasa mula (lalai: tidak dicetak) |
+
+### 1a. Mod demo — menjalankan TUAH tanpa gerbang token
+
+Untuk kegunaan mesin sendiri semasa pembangunan, gerbang token boleh dimatikan:
+
+```bash
+# dalam .env
+TUAH_AUTH=mati
+```
+
+Tiga penjaga berkuat kuasa secara automatik:
+
+1. Pelayan **hanya menerima klien loopback** (`127.0.0.1`, `::1`). Klien dari LAN atau
+   Tailscale ditolak `403` (HTTP) dan `4403` (WebSocket) — jadi mod demo tidak boleh
+   membuka API kepada rangkaian secara tidak sengaja.
+2. Pelayan **enggan bermula** jika `TUAH_AUTH=mati` dikesan pada Vercel.
+3. `start_tuah_lan.bat` **memaksa** `TUAH_AUTH=hidup` tanpa mengira `.env`.
+
+Antara muka menyemak `GET /api/gerbang` (laluan awam tunggal) dan terus memulakan sesi
+tanpa meminta token. Kesan penting: **mod demo ialah desktop sahaja** — untuk akses dari
+telefon melalui Tailscale, tetapkan `TUAH_AUTH=hidup` dan masukkan token.
+`start_tuah.bat` membaca mod daripada `python -m backend.auth --mod`, jadi pelancar dan
+pelayan tidak boleh tidak selaras.
 
 ---
 
@@ -86,7 +114,7 @@ tuah-ai/
 │   ├── js/views.js     19 pandangan modul (termasuk Waktu Solat, Kiblat, Doa-Doa)
 │   ├── js/app.js       Laluan, API, WebSocket, jam MYT
 │   └── assets/         Logo (penuh / cerah / mono / kecil) + favicon
-├── tests/              96 ujian API (termasuk 38 ujian Ibadah)
+├── tests/              244 ujian (termasuk 37 Ibadah, 58 auth ketat, 21 mod demo, 12 ketahanan)
 └── docs/               Identiti jenama, persona, had sistem
 ```
 
@@ -230,13 +258,22 @@ curl "http://127.0.0.1:8765/api/ibadah/doa/kategori/hisn-al-muslim/chapter-00000
 ## 7. Ujian dan pengesahan sebenar
 
 ```
-96 passed — polisi auto, perkenan, penolakan, medan wajib, tetapan, taklimat,
-tugasan lewat, audit, Warkah tanpa kunci, keadaan suara, metrik hos, tarikh Melayu,
+244 ujian dikumpul — 243 lulus, 1 skip (kira-kira 14 saat):
+16 ujian API (polisi auto, perkenan, penolakan, medan wajib, tetapan, taklimat,
+  tugasan lewat, audit, Warkah tanpa kunci, keadaan suara, metrik hos, tarikh Melayu),
+89 ujian pengesahan (25 auth + 6 ACL fail token + 58 auth ketat: entropi token,
+  tiket WS sekali guna dan TTL, had kadar 401/429, laluan awam, openapi dilindungi),
+12 ujian ketahanan (kunci DB 6 benang, had input, had badan, CSP, arkib audit),
+21 ujian mod demo (penjaga loopback 403/4403, Vercel enggan bermula, CLI --mod),
 10 ujian GERAK (token, 403/401/404/501/503/504, retry, audit),
 10 ujian Warkah (jawapan sah, kosong, 401/402/404, JSON rosak, audit, kontrak frontend),
-22 ujian UTUSAN (allowlist, kumpulan, had kadar, arahan, callback, media, ralat), dan
-38 ujian Ibadah (waktu solat, kiblat, doa, cache, had kadar, kontrak frontend).
+24 ujian UTUSAN (allowlist, kumpulan, had kadar, arahan, callback, media, ralat),
+7 ujian notifikasi, 7 ujian perlumbaan WS + 11 ujian wayar WS, dan
+37 ujian Ibadah (waktu solat, kiblat, doa, cache, had kadar, kontrak frontend).
 ```
+
+1 skip ialah ujian ACL POSIX (`test_mod_fail_token_posix_0600`), yang hanya berjalan
+pada Linux/macOS.
 
 Yang disahkan secara manual dalam pelayar (Chrome, 1440×960 dan 390×844):
 
@@ -287,8 +324,3 @@ setiap tindakan melalui API TUAH, jadi Benteng, audit dan perkenan terpakai.
 2. GERAK-02 (Telegram), GERAK-05 (Gmail), GERAK-06 (Calendar) memerlukan kredensial dicipta dalam UI n8n.
 3. Suara Bahasa Melayu: pasang pakej `ms-MY` Windows untuk sebutan yang tepat.
 4. Penyedia harga untuk Perbendaharaan (dengan tanda masa + sumber wajib).
-#   T U A H - A I 
- 
- #   T U A H - A I 
- 
- 

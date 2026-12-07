@@ -28,7 +28,10 @@ jobs:
       - name: Pasang kebergantungan
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
+          # requirements.lock.txt = 38 versi TEPAT yang diuji. Memasang daripada
+          # requirements.txt (julat >=) membenarkan satu keluaran pakej baharu
+          # memecahkan CI tanpa sebarang perubahan kod.
+          python -m pip install -r requirements.lock.txt
 
       - name: Jalankan ujian
         run: python -m pytest -q

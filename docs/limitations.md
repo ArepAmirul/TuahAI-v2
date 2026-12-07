@@ -67,6 +67,18 @@ melaporkan modul berkenaan sebagai belum disambung.
 1c. **Gelung sambung semula WebSocket terhad.** Klien berhenti serta-merta pada 401/403 (tiket)
    dan kod tutup 4401/1008, lalu memaparkan gerbang sambungan; cubaan rangkaian lain dihadkan
    kepada 6 kali sebelum berhenti dengan mesej jelas. Tiada gelung tanpa had.
+1d. **Mod demo (`TUAH_AUTH=mati`) mematikan gerbang token — hanya untuk mesin sendiri.**
+   Bendera ini wujud untuk kegunaan pembangunan pada mesin yang sama, bukan untuk
+   mengurangkan keselamatan secara senyap. Tiga penjaga berkuat kuasa: (i) permintaan
+   `/api/*`, `/openapi.json` dan WebSocket hanya diterima daripada klien loopback
+   (`127.0.0.0/8`, `::1`) — klien lain ditolak `403` (HTTP) dan `4403` (WebSocket), jadi
+   `start_tuah_lan.bat` **tidak** boleh membuka API tanpa pengesahan walaupun `.env`
+   menetapkan `mati`; (ii) pelayan **enggan bermula** apabila `VERCEL` diset, kerana
+   deploy awam tanpa token bermakna API terbuka kepada dunia; (iii) `start_tuah_lan.bat`
+   memaksa `TUAH_AUTH=hidup`. Kesan sampingan yang mesti diingati: **mod demo menjadikan
+   TUAH tidak boleh dicapai dari telefon** melalui Tailscale — gerbang token perlu hidup
+   untuk itu. Lalai kekal `hidup`, dan pelancar membaca mod daripada
+   `python -m backend.auth --mod` supaya `.bat` dan pelayan tidak boleh tidak selaras.
 2. **Tiada CSRF protection (header bearer mengurangkan risiko).** Kerana kelayakan dihantar
    sebagai header `Authorization` dan bukan kuki, pelayar tidak menambahnya secara automatik pada
    permintaan rentas asal. Jika sesi kuki ditambah kemudian, CSRF mesti ditangani.
