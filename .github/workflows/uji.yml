@@ -31,15 +31,7 @@ jobs:
           python -m pip install -r requirements.txt
 
       - name: Jalankan ujian
-        shell: pwsh
-        run: |
-          python -m pytest -q --tb=short 2>&1 | Tee-Object -FilePath pytest.out
-          $kod = $LASTEXITCODE
-          # DIAGNOSTIK SEMENTARA: anotasi GitHub boleh dibaca tanpa log masuk,
-          # jadi ekor output pytest dihantar sebagai satu anotasi ralat.
-          $ekor = (Get-Content pytest.out -Tail 120) -join '%0A'
-          Write-Output "::error title=pytest-tail::$ekor"
-          exit $kod
+        run: python -m pytest -q
 
   rahsia:
     # Gagal awal jika fail rahsia terjejak ke git (audit 2026-12-04).

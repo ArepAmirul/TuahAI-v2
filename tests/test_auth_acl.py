@@ -80,14 +80,30 @@ def test_acl_fail_baharu_hanya_pemilik(monkeypatch, tmp_path):
 
 @pytest.mark.skipif(not WINDOWS, reason="icacls hanya tersedia pada Windows")
 def test_fail_sedia_ada_dikunci_semula_acl(monkeypatch, tmp_path):
-    """Fail yang diwujudkan tanpa penguncian mesti dikunci semasa mula."""
+    """Fail yang diwujudkan tanpa penguncian mesti dikunci semasa mula.
+
+    Prasyarat TIDAK boleh bergantung pada pewarisan ACL direktori induk. Pada
+    runner GitHub, direktori ``%TEMP%`` mempunyai ACE tanpa bendera ``(OI)(CI)``,
+    jadi fail baharu di sana mendapat ACE eksplisit dan TIADA penanda ``(I)``
+    walaupun DACL-nya masih longgar (SYSTEM, Administrators, OWNER RIGHTS).
+    Ujian yang menuntut ``(I)`` gagal di sana tanpa menunjukkan sebarang pepijat.
+
+    Jadi "belum dikunci" ditakrifkan secara terus: DACL bukan lagi tepat satu
+    ACE milik pengguna semasa — takrif yang sama pada mana-mana mesin.
+    """
     monkeypatch.delenv("TUAH_AUTH_TOKEN", raising=False)
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     laluan = tmp_path / "sesi.token"
     laluan.write_text(TOKEN_CONTOH + "\n", encoding="utf-8")
 
     sebelum = _icacls(laluan)
-    assert "(I)" in sebelum, f"prasyarat gagal — fail baharu sepatutnya mewarisi ACL:\n{sebelum}"
+    entri_sebelum = _entri_acl(sebelum)
+    sudah_dikunci = (
+        len(entri_sebelum) == 1 and os.environ["USERNAME"].lower() in entri_sebelum[0].lower()
+    )
+    assert not sudah_dikunci, (
+        f"prasyarat gagal — fail itu sudah dikunci sebelum diuji:\n{sebelum}"
+    )
 
     auth.reset_untuk_ujian()
     assert auth.token_semasa() == TOKEN_CONTOH
