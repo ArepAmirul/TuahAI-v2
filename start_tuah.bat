@@ -50,16 +50,28 @@ if defined ADA_KUNCI (
   echo   Tetapkan TUAH_LLM_API_KEY=... dalam .env
 )
 
-echo [3b/5] Memeriksa token sambungan...
-"%PY%" -m backend.auth --semak 2>nul
-if errorlevel 1 (
-  echo   GAGAL: token sambungan tidak sah atau tidak boleh dijana.
-  echo   Tetapkan TUAH_AUTH_TOKEN ^(>= 32 aksara, bercampur^) dalam .env, atau padam data\sesi.token.
-  pause
-  exit /b 1
+echo [3b/5] Memeriksa mod pengesahan...
+rem Mod dibaca daripada backend.auth supaya .bat dan pelayan tidak pernah
+rem tidak selaras. Fail sementara: %TEMP% ditulis dan dipadam semula.
+set "AUTH_MOD="
+"%PY%" -m backend.auth --mod > "%TEMP%\tuah-auth-mod.txt" 2>nul
+if exist "%TEMP%\tuah-auth-mod.txt" set /p AUTH_MOD=<"%TEMP%\tuah-auth-mod.txt"
+del "%TEMP%\tuah-auth-mod.txt" >nul 2>nul
+if /i "!AUTH_MOD!"=="mati" (
+  echo   MOD DEMO: gerbang token DIMATIKAN. Hanya mesin ini boleh menyambung.
+  echo   Aktifkan semula: tetapkan TUAH_AUTH=hidup dalam .env
+) else (
+  echo   Gerbang token hidup. Menyemak token sambungan...
+  "%PY%" -m backend.auth --semak 2>nul
+  if errorlevel 1 (
+    echo   GAGAL: token sambungan tidak sah atau tidak boleh dijana.
+    echo   Tetapkan TUAH_AUTH_TOKEN ^(>= 32 aksara, bercampur^) dalam .env, atau padam data\sesi.token.
+    pause
+    exit /b 1
+  )
+  echo   Token sah. Papar bila perlu ^(untuk gerbang pelayar^):
+  echo     .venv\Scripts\python.exe -m backend.auth --tunjuk
 )
-echo   Token sah. Papar bila perlu ^(untuk gerbang pelayar^):
-echo     .venv\Scripts\python.exe -m backend.auth --tunjuk
 
 echo [4/5] Memeriksa port %PORT%...
 set "PID_LAMA="

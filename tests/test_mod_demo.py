@@ -13,12 +13,16 @@ membuktikan "tiada token = 200", tetapi juga bahawa:
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from backend import auth, store
 from backend.main import app
+
+AKAR = Path(__file__).resolve().parent.parent
 
 #: Hos klien palsu untuk "jauh dari mesin ini" (contoh: alamat Tailscale/LAN).
 JAUH = ("100.101.102.103", 51234)
@@ -170,3 +174,64 @@ def test_mod_demo_ditolak_pada_vercel(monkeypatch):
     with pytest.raises(RuntimeError, match="Vercel"):
         with TestClient(app):
             pass
+
+
+# ------------------------------------------------------------------ CLI --mod
+def test_cli_mod_mencetak_mati(monkeypatch, capsys):
+    monkeypatch.setenv("TUAH_AUTH", "mati")
+    assert auth._cli(["--mod"]) == 0
+    assert capsys.readouterr().out.strip() == "mati"
+
+
+def test_cli_mod_lalai_hidup(monkeypatch, capsys):
+    monkeypatch.delenv("TUAH_AUTH", raising=False)
+    assert auth._cli(["--mod"]) == 0
+    assert capsys.readouterr().out.strip() == "hidup"
+
+
+def test_cli_mod_berfungsi_walau_token_rosak(monkeypatch, capsys):
+    """Inti perubahan ini: pelancar mesti tahu mod walaupun token tidak sah.
+
+    Tanpa ini, ``start_tuah.bat`` akan enggan bermula dalam mod demo apabila
+    fail token rosak — sedangkan mod demo tidak memerlukan token langsung.
+    """
+    monkeypatch.setenv("TUAH_AUTH", "mati")
+
+    def meletup() -> str:
+        raise RuntimeError("token rosak")
+
+    monkeypatch.setattr(auth, "token_semasa", meletup)
+    assert auth._cli(["--mod"]) == 0
+    assert capsys.readouterr().out.strip() == "mati"
+
+
+def test_cli_semak_masih_gagal_bila_token_rosak(monkeypatch, capsys):
+    """Mod demo tidak boleh melonggarkan laluan token yang lain."""
+    monkeypatch.delenv("TUAH_AUTH", raising=False)
+
+    def meletup() -> str:
+        raise RuntimeError("token rosak")
+
+    monkeypatch.setattr(auth, "token_semasa", meletup)
+    assert auth._cli(["--semak"]) == 1
+    assert "token rosak" in capsys.readouterr().err
+
+
+# ------------------------------------------------------- pelancar & pelayan
+def test_pelancar_meminta_mod_daripada_auth():
+    """Satu sumber kebenaran: .bat tidak mentafsir .env sendiri.
+
+    Juga memastikan semakan token berada DALAM cabang gerbang hidup — jika ia
+    kembali tanpa syarat, pelancar akan gagal dalam mod demo.
+    """
+    teks = (AKAR / "start_tuah.bat").read_text(encoding="utf-8", errors="replace")
+    assert "backend.auth --mod" in teks
+    assert "AUTH_MOD" in teks
+    assert teks.index("backend.auth --mod") < teks.index("backend.auth --semak")
+
+
+def test_pelancar_lan_memaksa_gerbang_hidup():
+    """Pelancar LAN mesti menetapkan mod sebelum uvicorn bermula."""
+    teks = (AKAR / "start_tuah_lan.bat").read_text(encoding="utf-8", errors="replace")
+    assert 'set "TUAH_AUTH=hidup"' in teks
+    assert teks.index('set "TUAH_AUTH=hidup"') < teks.index("uvicorn backend.main:app")

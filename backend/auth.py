@@ -424,18 +424,23 @@ def reset_untuk_ujian() -> None:
 
 # -------------------------------------------------------------------- CLI
 def _cli(argv: list[str] | None = None) -> int:
-    """CLI kecil untuk pelancar: ``--semak`` (selamat) atau ``--tunjuk`` (sedar).
+    """CLI kecil untuk pelancar: ``--semak``, ``--tunjuk`` atau ``--mod``.
 
     ``--semak`` hanya mengesahkan token boleh dimuatkan dan menyatakan
     sumbernya — ia tidak pernah mencetak nilai token. ``--tunjuk`` mencetak
     token kerana Tuan memintanya secara eksplisit pada konsol yang dia kawal;
     itulah satu-satunya jalan token dipaparkan tanpa TUAH_CETAK_TOKEN.
+
+    ``--mod`` mencetak ``hidup``/``mati`` sahaja. Ia wujud supaya pelancar
+    (.bat) tidak perlu mentafsir ``.env`` sendiri — satu sumber kebenaran untuk
+    mod pengesahan. Ia dijawab SEBELUM token disentuh, kerana dalam mod demo
+    token tidak diperlukan: pelancar mesti tahu mod walaupun token rosak.
     """
     import argparse
 
     penghurai = argparse.ArgumentParser(
         prog="python -m backend.auth",
-        description="Token sambungan TUAH: semak (selamat) atau papar (sedar).",
+        description="Token sambungan TUAH: semak (selamat), papar (sedar), atau mod.",
     )
     pilihan = penghurai.add_mutually_exclusive_group(required=True)
     pilihan.add_argument(
@@ -448,7 +453,16 @@ def _cli(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Cetak token sambungan (untuk dimasukkan ke gerbang pelayar).",
     )
+    pilihan.add_argument(
+        "--mod",
+        action="store_true",
+        help="Cetak mod pengesahan aktif: hidup atau mati.",
+    )
     args = penghurai.parse_args(argv)
+
+    if args.mod:
+        print(mod())
+        return 0
 
     try:
         token = token_semasa()

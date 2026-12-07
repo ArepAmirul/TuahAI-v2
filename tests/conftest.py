@@ -28,6 +28,11 @@ os.environ["TUAH_AUTH_TOKEN"] = TOKEN_UJIAN
 os.environ.pop("TUAH_CETAK_TOKEN", None)
 # Ujian mesti deterministik: CORS kosong bermaksud tiada CORSMiddleware dipasang.
 os.environ["TUAH_CORS_ORIGINS"] = ""
+# Ujian mesti deterministik dan TIDAK bergantung pada .env Tuan: gerbang token
+# HIDUP secara lalai. Tanpa baris ini, TUAH_AUTH=mati dalam .env akan bocor ke
+# seluruh suite (config._muat_env membaca .env semasa import) dan berpuluh ujian
+# 401/4401 akan gagal. Ujian mod demo menetapkan TUAH_AUTH=mati sendiri.
+os.environ["TUAH_AUTH"] = "hidup"
 
 # GERAK diuji tanpa .env sebenar: token n8n palsu membolehkan laluan webhook
 # diuji dengan urlopen tiruan. Ujian "belum dikonfigurasi" memadamnya sendiri.
