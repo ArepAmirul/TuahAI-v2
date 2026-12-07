@@ -55,6 +55,61 @@ _ralat_kunci: str = ""
 _tiket: dict[str, float] = {}
 
 
+# --------------------------------------------------------------------- mod
+#: Mod pengesahan lalai: gerbang token hidup.
+MOD_LALAI = "hidup"
+
+#: Nilai yang bermaksud "matikan gerbang" (mod demo). Sengaja menerima beberapa
+#: ejaan supaya tersilap menulis ``TUAH_AUTH=off`` tidak menghasilkan gerbang
+#: yang hidup tanpa disedari.
+_MATI = frozenset({"mati", "off", "0", "false", "tidak", "no"})
+
+
+def mod() -> str:
+    """Mod pengesahan aktif: ``"hidup"`` (lalai) atau ``"mati"``.
+
+    Dibaca daripada persekitaran pada setiap panggilan — bukan di-cache — supaya
+    ujian dan pelancar boleh menukarnya tanpa memulakan semula proses.
+    """
+    nilai = (os.environ.get("TUAH_AUTH") or MOD_LALAI).strip().lower()
+    return "mati" if nilai in _MATI else "hidup"
+
+
+def terbuka() -> bool:
+    """True apabila gerbang token dimatikan (mod demo).
+
+    Mod ini BUKAN pengesahan: ia hanya selamat untuk mesin sendiri. Lihat
+    ``hos_loopback`` dan penjaga dalam ``main.TokenTengah`` serta
+    ``main.ws_keadaan``.
+    """
+    return mod() == "mati"
+
+
+def hos_loopback(hos: str | None) -> bool:
+    """Adakah hos klien datang daripada mesin ini sendiri?
+
+    Penjaga mod demo: tanpa token, API hanya boleh dicapai dari ``127.0.0.0/8``
+    atau ``::1``. Ini yang menghalang ``start_tuah_lan.bat`` daripada membuka
+    API tanpa pengesahan kepada seluruh rangkaian Tailscale.
+
+    ``testclient`` ialah sentinel yang digunakan oleh
+    ``starlette.testclient.TestClient``; ia diterima supaya suite ujian boleh
+    menguji mod demo tanpa rangkaian sebenar. Ia tidak boleh muncul dalam
+    permintaan HTTP sebenar — hos itu bukan alamat IP yang sah.
+    """
+    h = (hos or "").strip().lower()
+    if not h:
+        return False
+    if h in {"localhost", "::1", "testclient"}:
+        return True
+    if h.startswith("::ffff:"):
+        h = h[len("::ffff:") :]
+    bahagian = h.split(".")
+    if len(bahagian) != 4 or bahagian[0] != "127":
+        return False
+    return all(b.isdigit() and 0 <= int(b) <= 255 for b in bahagian)
+
+
 # ------------------------------------------------------------------ token
 def jana_token() -> str:
     """Jana token sambungan baharu (32 bait entropi, ~43 aksara base64url)."""

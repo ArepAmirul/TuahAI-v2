@@ -454,7 +454,21 @@
       return;
     }
     window.TuahKonfig.ambilDariUrl();
-    if (!window.TuahKonfig.adaToken) {
+    // Mod demo: pelayan boleh dimulakan dengan TUAH_AUTH=mati (tiada gerbang
+    // token) untuk kegunaan mesin sendiri. Tanya gerbang dahulu supaya antara
+    // muka tidak meminta token yang tidak diperlukan. Pelayan lama tiada laluan
+    // ini — dalam kes itu gerbang dianggap hidup.
+    let modDemo = false;
+    try {
+      const gerbang = await fetch(window.TuahKonfig.url("/api/gerbang"));
+      if (gerbang.ok) {
+        const data = await gerbang.json();
+        modDemo = !!(data && data.auth === "mati");
+      }
+    } catch (e) {
+      /* pelayan tidak dapat dihubungi: aliran biasa akan melaporkannya */
+    }
+    if (!modDemo && !window.TuahKonfig.adaToken) {
       bukaGerbang("Masukkan token sambungan TUAH untuk memulakan sesi.");
       return;
     }

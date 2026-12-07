@@ -9,6 +9,11 @@ set "PY=%~dp0.venv\Scripts\python.exe"
 if not exist "%PY%" if exist "%~dp0..\tuah-ai\.venv\Scripts\python.exe" set "PY=%~dp0..\tuah-ai\.venv\Scripts\python.exe"
 set "PORT=8765"
 
+rem PENTING: mod demo (TUAH_AUTH=mati) TIDAK boleh digunakan di sini. Skrip ini
+rem mendengar pada IP Tailscale, jadi gerbang token WAJIB hidup walaupun .env
+rem menetapkannya mati. Pemboleh ubah proses menang ke atas .env (backend/config.py).
+set "TUAH_AUTH=hidup"
+
 echo.
 echo  ============================================================
 echo   TUAH AI  -  Mod Rangkaian

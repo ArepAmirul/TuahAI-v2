@@ -52,31 +52,46 @@ async def _hayat(_app: FastAPI):
     sedar; laluan fail token (bukan token) dipaparkan supaya Tuan tahu di mana
     ia disimpan.
     """
-    # Vercel: setiap contoh fungsi mempunyai sistem fail sendiri, jadi token yang
-    # dijana automatik akan berbeza pada setiap contoh dan sesi akan 401 secara
-    # rawak. Tolak untuk bermula daripada melahirkan sistem yang tidak boleh
-    # digunakan (audit 2026-12-04, P2-10).
-    if os.environ.get("VERCEL") and not os.environ.get("TUAH_AUTH_TOKEN", "").strip():
-        raise RuntimeError(
-            "Vercel memerlukan TUAH_AUTH_TOKEN dalam pemboleh ubah persekitaran. "
-            "Tanpanya setiap contoh fungsi menjana token berbeza dan tiada sesi "
-            "yang boleh bertahan. Tetapkan: vercel env add TUAH_AUTH_TOKEN production"
-        )
-    auth.token_semasa()
     garis = "=" * 64
-    print(garis)
-    print("  TUAH AI — sambungan disahkan")
-    if os.environ.get("TUAH_CETAK_TOKEN") == "1":
-        print(f"  Token: {auth.token_semasa()}")
+    if auth.terbuka():
+        # Mod demo (TUAH_AUTH=mati): gerbang token dimatikan atas permintaan
+        # Tuan. Ia HANYA selamat untuk mesin sendiri — Vercel bermakna API itu
+        # awam, jadi kami enggan bermula daripada membuka TUAH kepada internet.
+        if os.environ.get("VERCEL"):
+            raise RuntimeError(
+                "TUAH_AUTH=mati tidak dibenarkan pada Vercel: API akan terbuka "
+                "kepada sesiapa sahaja. Tetapkan TUAH_AUTH=hidup dan TUAH_AUTH_TOKEN."
+            )
+        print(garis)
+        print("  TUAH AI — MOD DEMO: gerbang token DIMATIKAN")
+        print("  Hanya sambungan dari mesin ini (127.0.0.1 / ::1) diterima.")
+        print("  Aktifkan semula: TUAH_AUTH=hidup")
+        print(garis)
     else:
-        print(f"  Token: tidak dicetak (sumber: {auth.sumber()}).")
-        print("  Papar bila perlu: .venv\\Scripts\\python.exe -m backend.auth --tunjuk")
-    if auth.sumber() == "fail":
-        print(f"  Fail token: {auth.laluan_token()}")
-    ralat_kunci = auth.sumber_ralat_kunci()
-    if ralat_kunci:
-        print(f"  AMARAN: {ralat_kunci}")
-    print(garis)
+        # Vercel: setiap contoh fungsi mempunyai sistem fail sendiri, jadi token yang
+        # dijana automatik akan berbeza pada setiap contoh dan sesi akan 401 secara
+        # rawak. Tolak untuk bermula daripada melahirkan sistem yang tidak boleh
+        # digunakan (audit 2026-12-04, P2-10).
+        if os.environ.get("VERCEL") and not os.environ.get("TUAH_AUTH_TOKEN", "").strip():
+            raise RuntimeError(
+                "Vercel memerlukan TUAH_AUTH_TOKEN dalam pemboleh ubah persekitaran. "
+                "Tanpanya setiap contoh fungsi menjana token berbeza dan tiada sesi "
+                "yang boleh bertahan. Tetapkan: vercel env add TUAH_AUTH_TOKEN production"
+            )
+        auth.token_semasa()
+        print(garis)
+        print("  TUAH AI — sambungan disahkan")
+        if os.environ.get("TUAH_CETAK_TOKEN") == "1":
+            print(f"  Token: {auth.token_semasa()}")
+        else:
+            print(f"  Token: tidak dicetak (sumber: {auth.sumber()}).")
+            print("  Papar bila perlu: .venv\\Scripts\\python.exe -m backend.auth --tunjuk")
+        if auth.sumber() == "fail":
+            print(f"  Fail token: {auth.laluan_token()}")
+        ralat_kunci = auth.sumber_ralat_kunci()
+        if ralat_kunci:
+            print(f"  AMARAN: {ralat_kunci}")
+        print(garis)
     # Retention dijalankan sekali semasa mula: jadual Warkah tidak membesar
     # tanpa had, dan WAL dimampatkan supaya alat luar nampak data terkini.
     try:
@@ -129,12 +144,31 @@ class TokenTengah(BaseHTTPMiddleware):
     # dikecualikan: pelayan ini bukan "loopback sahaja" — start_tuah_lan.bat
     # boleh mendengarnya pada IP Tailscale, jadi skema laluan (peta serangan)
     # mesti memerlukan token juga. /redoc dimatikan sepenuhnya.
-    LALUAN_AWAM = ("/api/dokumen",)
+    LALUAN_AWAM = ("/api/dokumen", "/api/gerbang")
 
     async def dispatch(self, request: Request, call_next):
         laluan = request.url.path
         dilindungi = laluan.startswith("/api") or laluan == "/openapi.json"
         if request.method == "OPTIONS" or not dilindungi or laluan in self.LALUAN_AWAM:
+            return await call_next(request)
+        if auth.terbuka():
+            # Mod demo (TUAH_AUTH=mati): tiada token diperlukan, tetapi HANYA
+            # dari mesin ini sendiri. Klien jauh ditolak 403 — penjaga ini yang
+            # menghalang start_tuah_lan.bat daripada membuka API tanpa
+            # pengesahan kepada seluruh rangkaian.
+            hos = request.client.host if request.client else None
+            if not auth.hos_loopback(hos):
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "detail": (
+                            "Pelayan berjalan dalam mod demo (tiada token) dan hanya "
+                            "menerima sambungan dari mesin ini. Tetapkan TUAH_AUTH=hidup "
+                            "dan masukkan token untuk akses jauh."
+                        ),
+                        "jenis": "mod_demo_jauh",
+                    },
+                )
             return await call_next(request)
         if not auth.sama(auth.dari_header(request.headers.get("authorization"))):
             ip = request.client.host if request and request.client else "tidak_dikenali"
@@ -333,6 +367,18 @@ async def _laksana(tindakan: str, muatan: dict, request: Request | None = None) 
 
 
 # ------------------------------------------------------------------- API
+@app.get("/api/gerbang")
+async def gerbang() -> dict:
+    """Keadaan gerbang pengesahan — AWAM dan tanpa rahsia.
+
+    Klien memerlukannya SEBELUM ia mempunyai token: jika pelayan berjalan dalam
+    mod demo (``TUAH_AUTH=mati``), antara muka terus memulakan sesi tanpa
+    meminta token yang tidak diperlukan. Ia tidak mendedahkan apa-apa selain
+    mod, versi dan nama sistem.
+    """
+    return {"auth": auth.mod(), "versi": VERSI, "sistem": NAMA_SISTEM}
+
+
 @app.get("/api/identiti")
 async def identiti() -> dict:
     return {
@@ -840,7 +886,16 @@ async def ws_keadaan(ws: WebSocket) -> None:
     protokol = list(ws.scope.get("subprotocols") or [])
     balas = _subprotokol_balas(protokol)
     tiket = _tiket_daripada_subprotokol(protokol) or ws.query_params.get("tiket")
-    if not auth.guna_tiket(tiket):
+    if auth.terbuka():
+        # Mod demo: tiada tiket diperlukan, tetapi hanya dari mesin ini sendiri.
+        # Sama seperti TokenTengah — tanpanya /ws/keadaan akan terbuka kepada
+        # seluruh rangkaian apabila start_tuah_lan.bat digunakan.
+        hos = ws.client.host if ws.client else None
+        if not auth.hos_loopback(hos):
+            await ws.accept(subprotocol=balas)
+            await ws.close(code=4403, reason="mod demo: hanya mesin ini")
+            return
+    elif not auth.guna_tiket(tiket):
         # PENTING: accept() DAHULU, baru close(4401). Uvicorn menukar close()
         # sebelum accept() menjadi penolakan handshake HTTP 403; pelayar
         # kemudian melaporkan 1006, bukan 4401, dan cabang 4401 di app.js

@@ -22,7 +22,7 @@ import pytest
 from starlette.middleware.cors import CORSMiddleware
 
 from backend import auth, config
-from backend.main import app
+from backend.main import TokenTengah, app
 from tests.conftest import TOKEN_UJIAN, kod_tutup_ws
 
 AKAR = Path(__file__).resolve().parent.parent
@@ -36,7 +36,7 @@ def _laluan_api() -> list[tuple[str, str]]:
     senarai: list[tuple[str, str]] = []
     for laluan in app.routes:
         corak = getattr(laluan, "path", "")
-        if not corak.startswith("/api") or corak == "/api/dokumen":
+        if not corak.startswith("/api") or corak in TokenTengah.LALUAN_AWAM:
             continue
         for kaedah in sorted(getattr(laluan, "methods", None) or ()):
             if kaedah in ("HEAD", "OPTIONS"):
